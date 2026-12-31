@@ -48,80 +48,268 @@ const vertexMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness
 
 export interface Person {
   group: THREE.Group;
-  upper: THREE.Mesh;
+  upper: THREE.Group;
   armL: THREE.Group; armR: THREE.Group;
   legL: THREE.Group; legR: THREE.Group;
   phase: number;
 }
 
-const SKIN = [0xf0bc92, 0xd69a6b, 0xa06a42, 0xf6d2ac];
-const HAIR = [0x1c1a18, 0x3a2a1a, 0x111111, 0x5a4632, 0x2b2b33];
+const SKIN = [0xf0bc92, 0xd69a6b, 0xa06a42, 0xf6d2ac, 0xc98a5e];
+const HAIR = [0x1c1a18, 0x3a2a1a, 0x111111, 0x5a4632, 0x2b2b33, 0x8a6a42, 0xb8b4ac, 0x6e3b22];
+const ACCENT = [0xe63946, 0xf59e0b, 0x2a9d8f, 0xec4899, 0x38bdf8, 0xa3e635, 0xfacc15, 0xa855f7];
 
-function limb(color: number, len: number, r: number, endColor?: number, shoe = false): THREE.Group {
+// 材质区分：衣服粗糙哑光 / 皮肤头发较光滑带环境反射（两网格/躯干，合并几何不堆 Draw Call）
+const clothMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.02, envMapIntensity: 0.35 });
+const skinMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.0, envMapIntensity: 0.65 });
+
+function shade(color: number, f: number): number {
+  return new THREE.Color(color).multiplyScalar(f).getHex();
+}
+function tint(color: number, f: number): number {
+  return new THREE.Color(color).lerp(new THREE.Color(0xffffff), f).getHex();
+}
+
+/** 手：掌 + 四指 + 拇指（小胶囊合并，近看有手指感）。 */
+function handParts(skin: number, y: number, side: number): THREE.BufferGeometry[] {
+  const parts = [colored(new THREE.SphereGeometry(0.045, 10, 8), skin, 0, y, 0, 0, 0.82, 1.25, 0.45)]; // 手掌
+  for (let i = 0; i < 4; i++) {
+    const fx = (i - 1.5) * 0.021;
+    const fl = 0.052 - Math.abs(i - 1.5) * 0.007; // 中指最长
+    parts.push(colored(new THREE.CapsuleGeometry(0.0095, fl, 2, 6), skin, fx, y - 0.055 - fl / 2, 0.004, 0.12, 1, 1, 1, 0, (i - 1.5) * 0.07));
+  }
+  parts.push(colored(new THREE.CapsuleGeometry(0.011, 0.04, 2, 6), skin, side * 0.042, y - 0.045, 0.018, 0.5, 1, 1, 1, 0, side * -0.7)); // 拇指
+  return parts;
+}
+
+/** 肢体：袖子+袖口+前臂皮肤+手指 / 裤腿+裤脚+鞋（鞋带/鞋底/鞋跟），单网格合并。 */
+function limb(color: number, len: number, r: number, skin: number, kind: 'arm' | 'leg', side: number, seed: number): THREE.Group {
   const pivot = new THREE.Group();
-  const parts = [colored(new THREE.CapsuleGeometry(r, len, 3, 8), color, 0, -(len / 2 + r * 0.4))];
-  if (endColor !== undefined) parts.push(colored(new THREE.SphereGeometry(r * 0.92, 10, 8), endColor, 0, -(len + r * 1.15)));
-  if (shoe) parts.push(colored(new THREE.BoxGeometry(0.11, 0.07, 0.27), 0xe8e6df, 0, -(len + r * 1.55), 0.055)); // 浅色运动鞋
-  const m = new THREE.Mesh(mergeGeometries(parts)!, vertexMat); // 单网格/肢体，压 Draw Calls
+  const parts: THREE.BufferGeometry[] = [];
+  if (kind === 'arm') {
+    const shortSleeve = seed % 3 === 1; // 部分 NPC 短袖：前臂全皮肤
+    const sleeveLen = shortSleeve ? len * 0.42 : len * 0.78;
+    parts.push(colored(new THREE.CapsuleGeometry(r, sleeveLen, 3, 8), color, 0, -(sleeveLen / 2 + r * 0.4)));
+    parts.push(colored(new THREE.CylinderGeometry(r * 1.08, r * 1.08, 0.07, 10), shade(color, 0.6), 0, -(sleeveLen + r * 0.75))); // 袖口
+    const foreLen = len - sleeveLen;
+    parts.push(colored(new THREE.CapsuleGeometry(r * 0.82, foreLen, 3, 8), skin, 0, -(sleeveLen + foreLen / 2 + r * 0.55))); // 前臂
+    if (seed % 3 === 0 && side < 0) { // 手表（左腕）
+      parts.push(colored(new THREE.TorusGeometry(r * 0.92, 0.016, 6, 14), 0x1f242c, 0, -(len + r * 0.35), 0, Math.PI / 2));
+      parts.push(colored(new THREE.CylinderGeometry(0.032, 0.032, 0.018, 12), 0xd9e6f2, 0, -(len + r * 0.35), r * 0.92, Math.PI / 2));
+    }
+    parts.push(...handParts(skin, -(len + r * 1.15), side));
+  } else {
+    parts.push(colored(new THREE.CapsuleGeometry(r, len, 3, 8), color, 0, -(len / 2 + r * 0.4)));
+    parts.push(colored(new THREE.BoxGeometry(0.018, len * 0.82, 0.012), shade(color, 0.72), 0, -(len / 2 + r * 0.4), r * 0.96)); // 裤线
+    parts.push(colored(new THREE.CylinderGeometry(r * 1.07, r * 1.07, 0.075, 10), tint(color, 0.3), 0, -(len + r * 0.55))); // 裤脚卷边
+    const shoeY = -(len + r * 1.55);
+    parts.push(colored(new THREE.BoxGeometry(0.115, 0.075, 0.28), 0xe8e6df, 0, shoeY, 0.055)); // 鞋面
+    parts.push(colored(new THREE.BoxGeometry(0.12, 0.032, 0.29), 0x2b2f36, 0, shoeY - 0.046, 0.055)); // 鞋底
+    parts.push(colored(new THREE.BoxGeometry(0.11, 0.045, 0.06), 0x3a3f47, 0, shoeY - 0.03, -0.055)); // 鞋跟
+    parts.push(colored(new THREE.BoxGeometry(0.1, 0.05, 0.07), shade(color, 0.8), 0, shoeY + 0.01, 0.17)); // 鞋头
+    for (let i = 0; i < 3; i++) { // 鞋带横条
+      parts.push(colored(new THREE.BoxGeometry(0.075, 0.012, 0.02), 0xf8fafc, 0, shoeY + 0.042, 0.045 + i * 0.045));
+    }
+  }
+  const m = new THREE.Mesh(mergeGeometries(parts)!, vertexMat);
   pivot.add(m);
   return pivot;
 }
 
-/** 第三人称人物：躯干+头+发合并为一个网格，四肢以肩髋为轴摆动。 */
+/** 第三人称人物：服装网格 + 皮肤/头发网格 + 四肢。五官/发型层次/配饰按 seed 变体。 */
 export function makePerson(shirt: number, pants: number, seed: number, castShadow = false): Person {
   const g = new THREE.Group();
   const skin = SKIN[seed % SKIN.length];
   const hair = HAIR[(seed * 7) % HAIR.length];
-  const parts = [
-    colored(new THREE.CapsuleGeometry(0.195, 0.46, 4, 12), shirt, 0, 1.13, 0, 0, 1.18, 1, 0.76), // 躯干
-    colored(new THREE.CylinderGeometry(0.055, 0.065, 0.12, 8), skin, 0, 1.52, 0), // 脖子
-    colored(new THREE.SphereGeometry(0.138, 18, 14), skin, 0, 1.68, 0, 0, 0.92, 1.08, 0.98), // 头（真实比例）
-    colored(new THREE.SphereGeometry(0.145, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.52), hair, 0, 1.705, -0.008),
+  const accent = ACCENT[(seed * 3) % ACCENT.length];
+  const shirtDark = shade(shirt, 0.6), shirtLight = tint(shirt, 0.3);
+  const skinDark = shade(skin, 0.88), skinLight = tint(skin, 0.18);
+
+  // ---- 服装层（哑光）----
+  const cloth: THREE.BufferGeometry[] = [
+    colored(new THREE.CapsuleGeometry(0.195, 0.46, 3, 10), shirt, 0, 1.13, 0, 0, 1.18, 1, 0.76), // 躯干
+    colored(new THREE.CylinderGeometry(0.215, 0.225, 0.09, 12), shirtLight, 0, 1.27, 0, 0, 1.16, 1, 0.75), // 胸前横条纹
+    colored(new THREE.CylinderGeometry(0.2, 0.21, 0.07, 12), shirtDark, 0, 0.96, 0, 0, 1.16, 1, 0.76), // 衣摆
+    colored(new THREE.CylinderGeometry(0.095, 0.115, 0.08, 12), shirtDark, 0, 1.475, 0), // 衣领
+    colored(new THREE.BoxGeometry(0.035, 0.16, 0.018), shirtDark, -0.045, 1.42, 0.135, 0, 1, 1, 1, 0, 0.5), // V 领左
+    colored(new THREE.BoxGeometry(0.035, 0.16, 0.018), shirtDark, 0.045, 1.42, 0.135, 0, 1, 1, 1, 0, -0.5), // V 领右
     colored(new THREE.CylinderGeometry(0.19, 0.205, 0.1, 12), pants, 0, 0.9, 0, 0, 1.14, 1, 0.78), // 裤腰
-    colored(new THREE.BoxGeometry(0.045, 0.46, 0.02), 0x111827, 0, 1.16, 0.152), // 拉链
-    // 简单五官（小几何合并进躯干网格，不加 Draw Call）：双眼/眉毛/嘴，脸朝 +Z
-    colored(new THREE.SphereGeometry(0.016, 8, 6), 0x14100d, -0.048, 1.7, 0.128),
-    colored(new THREE.SphereGeometry(0.016, 8, 6), 0x14100d, 0.048, 1.7, 0.128),
-    colored(new THREE.BoxGeometry(0.045, 0.01, 0.012), hair, -0.048, 1.74, 0.128, 0, 1, 1, 1, 0, 0.12),
-    colored(new THREE.BoxGeometry(0.045, 0.01, 0.012), hair, 0.048, 1.74, 0.128, 0, 1, 1, 1, 0, -0.12),
-    colored(new THREE.BoxGeometry(0.04, 0.011, 0.012), 0x9c4a3c, 0, 1.615, 0.132),
-    colored(new THREE.SphereGeometry(0.02, 8, 6), skin, 0, 1.66, 0.14), // 鼻尖
+    colored(new THREE.CylinderGeometry(0.2, 0.205, 0.045, 12), 0x1f242c, 0, 0.935, 0, 0, 1.14, 1, 0.78), // 腰带
+    colored(new THREE.BoxGeometry(0.07, 0.04, 0.02), 0xc9a227, 0, 0.935, 0.165), // 皮带扣
+    colored(new THREE.BoxGeometry(0.09, 0.1, 0.018), shirtDark, -0.11, 1.3, 0.14), // 胸前口袋
+    colored(new THREE.BoxGeometry(0.095, 0.028, 0.02), shirtLight, -0.11, 1.36, 0.14), // 口袋盖
+    colored(new THREE.BoxGeometry(0.1, 0.09, 0.018), shade(pants, 0.75), -0.13, 0.86, 0.13, 0, 1, 1, 1, 0, 0.35), // 裤兜
+    colored(new THREE.BoxGeometry(0.1, 0.09, 0.018), shade(pants, 0.75), 0.13, 0.86, 0.13, 0, 1, 1, 1, 0, -0.35),
   ];
-  if (seed % 3 === 0) { // 棒球帽
-    parts.push(colored(new THREE.CylinderGeometry(0.148, 0.152, 0.07, 14), pants, 0, 1.76, 0));
-    parts.push(colored(new THREE.BoxGeometry(0.16, 0.02, 0.14), pants, 0, 1.735, 0.16));
+  if (seed % 2 === 0) { // 拉链 + 拉头
+    cloth.push(colored(new THREE.BoxGeometry(0.04, 0.46, 0.02), 0x111827, 0, 1.16, 0.152));
+    for (let i = 0; i < 6; i++) cloth.push(colored(new THREE.BoxGeometry(0.05, 0.014, 0.012), 0x9aa1a9, 0, 0.98 + i * 0.075, 0.16));
+    cloth.push(colored(new THREE.BoxGeometry(0.03, 0.055, 0.014), 0xd9a441, 0, 1.36, 0.165));
+  } else { // 纽扣门襟
+    cloth.push(colored(new THREE.BoxGeometry(0.055, 0.46, 0.016), shirtDark, 0, 1.16, 0.15));
+    for (let i = 0; i < 4; i++) cloth.push(colored(new THREE.SphereGeometry(0.016, 8, 6), 0xf1ead8, 0, 1.02 + i * 0.11, 0.162));
   }
-  if (seed % 4 === 1) { // 双肩包
-    parts.push(colored(new THREE.BoxGeometry(0.34, 0.44, 0.17), 0x334155, 0, 1.16, -0.24));
-    parts.push(colored(new THREE.BoxGeometry(0.26, 0.2, 0.05), 0x475569, 0, 1.02, -0.34));
+
+  // ---- 皮肤/头发层（较光滑）：头型/五官/发型层次 ----
+  const head: THREE.BufferGeometry[] = [
+    colored(new THREE.CylinderGeometry(0.055, 0.068, 0.13, 10), skin, 0, 1.52, 0), // 脖子
+    colored(new THREE.SphereGeometry(0.138, 15, 11), skin, 0, 1.68, 0, 0, 0.92, 1.08, 0.98), // 颅骨
+    colored(new THREE.SphereGeometry(0.105, 12, 9), skin, 0, 1.6, 0.022, 0, 0.86, 0.82, 0.9), // 下颌
+    colored(new THREE.SphereGeometry(0.045, 10, 8), skinLight, -0.078, 1.645, 0.088), // 颧骨/脸颊
+    colored(new THREE.SphereGeometry(0.045, 10, 8), skinLight, 0.078, 1.645, 0.088),
+    colored(new THREE.SphereGeometry(0.032, 10, 8), skin, 0, 1.545, 0.085, 0, 1, 0.75, 0.9), // 下巴
+    // 眼睛：眼白/虹膜/高光/上眼睑
+    colored(new THREE.SphereGeometry(0.023, 10, 8), 0xf7f4ec, -0.049, 1.702, 0.12, 0, 1, 1.12, 0.52),
+    colored(new THREE.SphereGeometry(0.023, 10, 8), 0xf7f4ec, 0.049, 1.702, 0.12, 0, 1, 1.12, 0.52),
+    colored(new THREE.SphereGeometry(0.0125, 8, 6), 0x2a1a12, -0.049, 1.702, 0.135),
+    colored(new THREE.SphereGeometry(0.0125, 8, 6), 0x2a1a12, 0.049, 1.702, 0.135),
+    colored(new THREE.SphereGeometry(0.004, 6, 5), 0xffffff, -0.045, 1.708, 0.146),
+    colored(new THREE.SphereGeometry(0.004, 6, 5), 0xffffff, 0.053, 1.708, 0.146),
+    colored(new THREE.BoxGeometry(0.046, 0.009, 0.01), skinDark, -0.049, 1.726, 0.124, 0, 1, 1, 1, 0, 0.08),
+    colored(new THREE.BoxGeometry(0.046, 0.009, 0.01), skinDark, 0.049, 1.726, 0.124, 0, 1, 1, 1, 0, -0.08),
+    // 眉毛（带弧度两段）
+    colored(new THREE.BoxGeometry(0.05, 0.011, 0.012), hair, -0.05, 1.746, 0.122, 0, 1, 1, 1, 0, 0.16),
+    colored(new THREE.BoxGeometry(0.05, 0.011, 0.012), hair, 0.05, 1.746, 0.122, 0, 1, 1, 1, 0, -0.16),
+    // 鼻子：鼻梁/鼻尖/鼻翼
+    colored(new THREE.BoxGeometry(0.024, 0.075, 0.022), skinLight, 0, 1.688, 0.13, 0.18),
+    colored(new THREE.SphereGeometry(0.021, 10, 8), skin, 0, 1.65, 0.142),
+    colored(new THREE.SphereGeometry(0.011, 8, 6), skinDark, -0.02, 1.636, 0.13),
+    colored(new THREE.SphereGeometry(0.011, 8, 6), skinDark, 0.02, 1.636, 0.13),
+    // 嘴唇上下
+    colored(new THREE.BoxGeometry(0.046, 0.009, 0.012), 0xa34a3e, 0, 1.614, 0.124),
+    colored(new THREE.BoxGeometry(0.04, 0.011, 0.012), 0xb85c4e, 0, 1.601, 0.124),
+    // 耳朵外耳+内耳
+    colored(new THREE.SphereGeometry(0.03, 10, 8), skin, -0.128, 1.68, 0, 0, 0.48, 1, 0.78),
+    colored(new THREE.SphereGeometry(0.03, 10, 8), skin, 0.128, 1.68, 0, 0, 0.48, 1, 0.78),
+    colored(new THREE.SphereGeometry(0.016, 8, 6), skinDark, -0.14, 1.68, 0.004, 0, 0.4, 0.9, 0.7),
+    colored(new THREE.SphereGeometry(0.016, 8, 6), skinDark, 0.14, 1.68, 0.004, 0, 0.4, 0.9, 0.7),
+  ];
+  // 发型层次：发顶 + 刘海发束 + 鬓角 + 后脑体积（不是头盔）
+  const hairLight = tint(hair, 0.22);
+  const cap = () => colored(new THREE.SphereGeometry(0.146, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.54), hair, 0, 1.71, -0.01);
+  const fringe = (n: number, len: number) => {
+    for (let i = 0; i < n; i++) {
+      const fx = (i - (n - 1) / 2) * 0.045;
+      head.push(colored(new THREE.BoxGeometry(0.042, len * (0.85 + ((i * 37 + seed) % 3) * 0.14), 0.03),
+        i % 2 ? hairLight : hair, fx, 1.795 - len / 2, 0.108, 0.32, 1, 1, 1, 0, (i - (n - 1) / 2) * 0.1));
+    }
+  };
+  const sideburns = () => {
+    head.push(colored(new THREE.BoxGeometry(0.028, 0.11, 0.05), hair, -0.124, 1.685, 0.045));
+    head.push(colored(new THREE.BoxGeometry(0.028, 0.11, 0.05), hair, 0.124, 1.685, 0.045));
+  };
+  const hairStyle = seed % 7;
+  if (hairStyle === 0) { head.push(cap()); fringe(5, 0.075); sideburns(); }
+  else if (hairStyle === 1) { // 长发：垂背 + 两侧发束 + 发尾
+    head.push(cap()); fringe(4, 0.06);
+    head.push(colored(new THREE.BoxGeometry(0.24, 0.48, 0.075), hair, 0, 1.49, -0.128));
+    head.push(colored(new THREE.SphereGeometry(0.12, 12, 8), hairLight, 0, 1.27, -0.128, 0, 1, 0.55, 0.5));
+    head.push(colored(new THREE.CapsuleGeometry(0.032, 0.3, 3, 8), hair, -0.128, 1.52, 0.02));
+    head.push(colored(new THREE.CapsuleGeometry(0.032, 0.3, 3, 8), hairLight, 0.128, 1.52, 0.02));
+  } else if (hairStyle === 2) { // 丸子头 + 碎发
+    head.push(cap()); fringe(3, 0.05);
+    head.push(colored(new THREE.SphereGeometry(0.064, 12, 10), hair, 0, 1.862, -0.052));
+    head.push(colored(new THREE.TorusGeometry(0.045, 0.014, 6, 12), accent, 0, 1.83, -0.045, 0.7));
+  } else if (hairStyle === 3) { // 莫西干：分段发脊
+    for (let i = 0; i < 5; i++) {
+      head.push(colored(new THREE.BoxGeometry(0.05, 0.15 - Math.abs(i - 2) * 0.02, 0.055),
+        i % 2 ? hairLight : hair, 0, 1.845 - Math.abs(i - 2) * 0.012, -0.11 + i * 0.055, (i - 2) * 0.16));
+    }
+    head.push(colored(new THREE.SphereGeometry(0.143, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.32), shade(hair, 0.7), 0, 1.712, -0.008));
+  } else if (hairStyle === 4) { // 棒球帽（帽檐/帽钮/后扣带，鬓角露出）
+    head.push(cap()); sideburns();
+    cloth.push(colored(new THREE.CylinderGeometry(0.15, 0.157, 0.08, 14), pants, 0, 1.772, 0));
+    cloth.push(colored(new THREE.BoxGeometry(0.17, 0.018, 0.155), shade(pants, 0.78), 0, 1.742, 0.168, 0.1));
+    cloth.push(colored(new THREE.SphereGeometry(0.03, 8, 6), accent, 0, 1.818, 0));
+    cloth.push(colored(new THREE.BoxGeometry(0.16, 0.035, 0.02), shade(pants, 0.65), 0, 1.745, -0.145));
+  } else if (hairStyle === 5) { // 侧分：斜刘海发束
+    head.push(cap()); sideburns();
+    for (let i = 0; i < 4; i++) {
+      head.push(colored(new THREE.BoxGeometry(0.055, 0.1, 0.032), i % 2 ? hairLight : hair,
+        -0.06 + i * 0.045, 1.775 - i * 0.008, 0.108, 0.3, 1, 1, 1, 0, -0.42));
+    }
+  } else { // 马尾：发顶 + 发圈 + 垂尾
+    head.push(cap()); fringe(4, 0.06);
+    head.push(colored(new THREE.SphereGeometry(0.04, 10, 8), accent, 0, 1.8, -0.135));
+    head.push(colored(new THREE.CapsuleGeometry(0.045, 0.34, 3, 8), hair, 0, 1.58, -0.17, 0.22));
+    head.push(colored(new THREE.SphereGeometry(0.042, 10, 8), hairLight, 0, 1.38, -0.205, 0, 0.9, 1.2, 0.9));
   }
-  if (seed % 5 === 2) { // 长裙轮廓
-    parts.push(colored(new THREE.CylinderGeometry(0.2, 0.34, 0.52, 14, 1, true), shirt, 0, 0.68, 0));
+
+  // ---- 配饰（seed 随机搭配，合并进服装网格）----
+  if (seed % 4 === 0) { // 眼镜：镜框圈+鼻梁+镜腿
+    for (const sx of [-0.049, 0.049]) cloth.push(colored(new THREE.TorusGeometry(0.034, 0.0055, 6, 18), 0x1f242c, sx, 1.702, 0.138));
+    cloth.push(colored(new THREE.BoxGeometry(0.035, 0.008, 0.008), 0x1f242c, 0, 1.71, 0.138));
+    cloth.push(colored(new THREE.BoxGeometry(0.008, 0.008, 0.13), 0x1f242c, -0.088, 1.712, 0.075));
+    cloth.push(colored(new THREE.BoxGeometry(0.008, 0.008, 0.13), 0x1f242c, 0.088, 1.712, 0.075));
+  } else if (seed % 4 === 2) { // 墨镜
+    cloth.push(colored(new THREE.BoxGeometry(0.075, 0.045, 0.014), 0x11151c, -0.05, 1.702, 0.132, 0, 1, 1, 1, 0, 0.06));
+    cloth.push(colored(new THREE.BoxGeometry(0.075, 0.045, 0.014), 0x11151c, 0.05, 1.702, 0.132, 0, 1, 1, 1, 0, -0.06));
+    cloth.push(colored(new THREE.BoxGeometry(0.04, 0.01, 0.01), 0x11151c, 0, 1.714, 0.132));
+    cloth.push(colored(new THREE.BoxGeometry(0.01, 0.01, 0.13), 0x11151c, -0.09, 1.714, 0.07));
+    cloth.push(colored(new THREE.BoxGeometry(0.01, 0.01, 0.13), 0x11151c, 0.09, 1.714, 0.07));
   }
-  const upper = mergeGeometries(parts)!;
-  const torso = new THREE.Mesh(upper, vertexMat);
-  torso.castShadow = castShadow;
-  g.add(torso);
-  const armL = limb(shirt, 0.5, 0.056, skin); armL.position.set(-0.275, 1.42, 0);
-  const armR = limb(shirt, 0.5, 0.056, skin); armR.position.set(0.275, 1.42, 0);
-  const legL = limb(pants, 0.62, 0.078, undefined, true); legL.position.set(-0.11, 0.88, 0);
-  const legR = limb(pants, 0.62, 0.078, undefined, true); legR.position.set(0.11, 0.88, 0);
+  if (seed % 5 === 0) { // 项链 + 吊坠
+    cloth.push(colored(new THREE.TorusGeometry(0.085, 0.008, 6, 18), 0xd9a441, 0, 1.47, 0.02, 1.25));
+    cloth.push(colored(new THREE.SphereGeometry(0.02, 8, 6), accent, 0, 1.395, 0.145));
+  }
+  if (seed % 6 === 0) { // 耳环
+    cloth.push(colored(new THREE.TorusGeometry(0.018, 0.005, 6, 12), 0xd9a441, -0.142, 1.638, 0.004, 0, 1, 1, 1, Math.PI / 2));
+  }
+  if (seed % 7 === 0 && hairStyle !== 4) { // 围巾
+    cloth.push(colored(new THREE.TorusGeometry(0.105, 0.042, 8, 16), accent, 0, 1.495, 0, Math.PI / 2 - 0.15));
+    cloth.push(colored(new THREE.BoxGeometry(0.11, 0.3, 0.035), shade(accent, 0.85), 0.07, 1.3, 0.145, 0.08));
+  }
+  if (seed % 8 === 3) { // 头戴耳机
+    cloth.push(colored(new THREE.TorusGeometry(0.145, 0.018, 6, 18, Math.PI), 0x1f242c, 0, 1.7, 0, 0, 1, 1, 1, 0));
+    cloth.push(colored(new THREE.CylinderGeometry(0.055, 0.055, 0.04, 12), accent, -0.14, 1.68, 0, 0, 1, 1, 1, 0, Math.PI / 2));
+    cloth.push(colored(new THREE.CylinderGeometry(0.055, 0.055, 0.04, 12), accent, 0.14, 1.68, 0, 0, 1, 1, 1, 0, Math.PI / 2));
+  }
+  if (seed % 4 === 1) { // 双肩包 + 肩带 + 拉链
+    cloth.push(colored(new THREE.BoxGeometry(0.34, 0.44, 0.17), 0x334155, 0, 1.16, -0.24));
+    cloth.push(colored(new THREE.BoxGeometry(0.26, 0.2, 0.05), 0x475569, 0, 1.02, -0.34));
+    cloth.push(colored(new THREE.BoxGeometry(0.3, 0.025, 0.02), accent, 0, 1.32, -0.33));
+    cloth.push(colored(new THREE.BoxGeometry(0.07, 0.3, 0.02), 0x1f2937, -0.12, 1.3, 0.15));
+    cloth.push(colored(new THREE.BoxGeometry(0.07, 0.3, 0.02), 0x1f2937, 0.12, 1.3, 0.15));
+  } else if (seed % 5 === 2) { // 托特包（侧挎）
+    cloth.push(colored(new THREE.BoxGeometry(0.09, 0.34, 0.3), accent, -0.32, 0.92, 0.02));
+    cloth.push(colored(new THREE.BoxGeometry(0.03, 0.42, 0.03), shade(accent, 0.7), -0.3, 1.28, 0.1, 0, 1, 1, 1, 0, 0.25));
+    cloth.push(colored(new THREE.BoxGeometry(0.03, 0.42, 0.03), shade(accent, 0.7), -0.3, 1.28, -0.06, 0, 1, 1, 1, 0, 0.25));
+  }
+  if (seed % 5 === 2) { // 长裙 + 裙摆边
+    cloth.push(colored(new THREE.CylinderGeometry(0.2, 0.34, 0.52, 14, 1, true), shirt, 0, 0.68, 0));
+    cloth.push(colored(new THREE.CylinderGeometry(0.335, 0.35, 0.05, 14, 1, true), shirtDark, 0, 0.445, 0));
+  }
+
+  const upper = new THREE.Group();
+  const clothMesh = new THREE.Mesh(mergeGeometries(cloth)!, clothMat);
+  const headMesh = new THREE.Mesh(mergeGeometries(head)!, skinMat);
+  clothMesh.castShadow = castShadow;
+  headMesh.castShadow = castShadow;
+  upper.add(clothMesh, headMesh);
+  g.add(upper);
+  const armL = limb(shirt, 0.5, 0.056, skin, 'arm', -1, seed); armL.position.set(-0.275, 1.42, 0);
+  const armR = limb(shirt, 0.5, 0.056, skin, 'arm', 1, seed); armR.position.set(0.275, 1.42, 0);
+  const legL = limb(pants, 0.62, 0.078, skin, 'leg', -1, seed); legL.position.set(-0.11, 0.88, 0);
+  const legR = limb(pants, 0.62, 0.078, skin, 'leg', 1, seed); legR.position.set(0.11, 0.88, 0);
   g.add(armL, armR, legL, legR);
   g.traverse((o) => { if (o instanceof THREE.Mesh) o.castShadow = castShadow; });
-  return { group: g, upper: torso, armL, armR, legL, legR, phase: seed * 1.7 };
+  return { group: g, upper, armL, armR, legL, legR, phase: seed * 1.7 };
 }
 
-/** 摆动四肢；speedFactor 0=站立，1=走，~1.9=跑。 */
+/** 摆动四肢；speedFactor 0=站立，1=走，~1.9=跑。摆臂/起伏/扭腰随速度自然过渡，待机呼吸。 */
 export function animatePerson(p: Person, dt: number, speedFactor: number): void {
   if (speedFactor > 0.02) p.phase += dt * (4.2 + speedFactor * 4.6);
-  const amp = Math.min(1, speedFactor) * (speedFactor > 1.2 ? 0.95 : 0.62);
+  const run = speedFactor > 1.2;
+  const amp = Math.min(1, speedFactor) * (run ? 0.92 : 0.55); // 走路摆臂收敛，跑步加大
   const s = Math.sin(p.phase) * amp;
   p.armL.rotation.x = s; p.armR.rotation.x = -s;
-  p.legL.rotation.x = -s * 0.9; p.legR.rotation.x = s * 0.9;
-  const bob = Math.abs(Math.sin(p.phase)) * 0.035 * Math.min(1.6, speedFactor);
-  p.upper.position.y = bob;
-  p.upper.rotation.x = speedFactor > 1.2 ? 0.13 : speedFactor > 0.1 ? 0.045 : 0; // 跑动前倾
-  p.armL.rotation.z = 0.07; p.armR.rotation.z = -0.07; // 手臂自然外张
+  p.legL.rotation.x = -s * 0.88; p.legR.rotation.x = s * 0.88;
+  const bob = Math.abs(Math.sin(p.phase)) * 0.032 * Math.min(1.6, speedFactor);
+  const breathe = speedFactor <= 0.02 ? Math.sin(performance.now() * 0.0016 + p.phase) * 0.006 : 0;
+  p.upper.position.y = bob + breathe;
+  p.upper.rotation.x = run ? 0.13 : speedFactor > 0.1 ? 0.045 : 0; // 跑动前倾
+  p.upper.rotation.y = Math.sin(p.phase) * 0.07 * Math.min(1, speedFactor); // 走跑扭腰
+  p.armL.rotation.z = 0.07 + Math.max(0, s) * 0.05; // 手臂自然外张+随摆动微张
+  p.armR.rotation.z = -0.07 - Math.max(0, -s) * 0.05;
 }
 
 export interface Car {

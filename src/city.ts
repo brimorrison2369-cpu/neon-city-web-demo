@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { facadeTextures, glowTexture, groundTexture, roadTexture, seededRng, sidewalkTexture, signTexture, storefrontTexture, zebraTexture, grassTexture, podiumTexture } from './textures';
+import { INTERIOR_DEFS } from './interiors';
 
 export const ROAD_LINES = [-300, -240, -180, -120, -60, 0, 60, 120, 180, 240, 300]; // 扩图：±180→±300
 export const BLOCK_CENTERS = [-270, -210, -150, -90, -30, 30, 90, 150, 210, 270]; // 10x10=100 街区（原 6x6=36）
@@ -168,13 +169,17 @@ export function buildCity(): City {
       for (const p of plots) {
         // 样板街走廊避让：城市楼体原会 protrude 到 x=8.55，吞掉样板招牌/橱窗/窗格；
         // 与走廊相交的楼体把临街面退到 |x|=15.5（裙楼面 12.5，仍在样板面板 11.85 之后）
+        // 可进入室内建筑所在区段退到 20.7，给房间（深 8.6m）让出空间且不带裙楼侵入
+        const interiorZone = INTERIOR_DEFS.some((d) => Math.sign(p.x) === d.side
+          && p.z + p.d / 2 > d.zc - 7.2 && p.z - p.d / 2 < d.zc + 7.2);
         if (p.z + p.d / 2 > -92 && p.z - p.d / 2 < 16) {
-          if (p.x > 0 && p.x - p.w / 2 < 15.5) { const far = p.x + p.w / 2; p.w = far - 15.5; p.x = 15.5 + p.w / 2; }
-          else if (p.x < 0 && p.x + p.w / 2 > -15.5) { const far = p.x - p.w / 2; p.w = -15.5 - far; p.x = -15.5 - p.w / 2; }
+          const retreat = interiorZone ? 20.7 : 15.5;
+          if (p.x > 0 && p.x - p.w / 2 < retreat) { const far = p.x + p.w / 2; p.w = far - retreat; p.x = retreat + p.w / 2; }
+          else if (p.x < 0 && p.x + p.w / 2 > -retreat) { const far = p.x - p.w / 2; p.w = -retreat - far; p.x = -retreat - p.w / 2; }
           if (p.w < 6) continue;
         }
         const variant = Math.floor(rng() * 3);
-        const podium = p.h > 30 && p.w >= 22 && p.d >= 22 && rng() < 0.5;
+        const podium = !interiorZone && p.h > 30 && p.w >= 22 && p.d >= 22 && rng() < 0.5;
         const faceOut = podium ? 3 : 0;
         if (podium) { // 裙楼：宽底座 + 塔楼分层
           podiumMats.push(mat4(p.x, 0.18 + 2.3, p.z, 0, p.w + 6, 4.6, p.d + 6));
@@ -197,22 +202,22 @@ export function buildCity(): City {
         buildingCount++;
         aoMats.push(mat4(p.x, 0.2, p.z, 0, p.w + faceOut * 2 + 5, 1, p.d + faceOut * 2 + 5));
         // 排水管（两角竖管，新区简化跳过）
-        if (!outer) for (const [px, pz] of [[p.x - p.w / 2 - 0.14, p.z - p.d / 2 + 0.6], [p.x + p.w / 2 + 0.14, p.z + p.d / 2 - 0.6]] as Array<[number, number]>) {
+        if (!outer && rng() < 0.6) for (const [px, pz] of [[p.x - p.w / 2 - 0.14, p.z - p.d / 2 + 0.6], [p.x + p.w / 2 + 0.14, p.z + p.d / 2 - 0.6]] as Array<[number, number]>) {
           pipeMats.push(mat4(px, 0.18 + p.h / 2, pz, 0, 1, p.h, 1));
         }
         // 阳台 + 墙面空调外机（住宅/石材楼，朝随机一面）
-        if (!outer && variant !== 1 && p.h > 14 && rng() < 0.62) {
+        if (!outer && variant !== 1 && p.h > 14 && rng() < 0.45) { // 阳台密度下调守三角面（人物细节/数量增加后）
           const side = Math.floor(rng() * 4);
           const ry = [Math.PI, 0, -Math.PI / 2, Math.PI / 2][side];
           const fx = Math.sin(ry), fz = Math.cos(ry);
           const faceDist = (side < 2 ? p.d : p.w) / 2;
           const faceWidth = side < 2 ? p.w : p.d;
-          for (let fy = 9; fy < p.h - 3; fy += 8) {
+          for (let fy = 9; fy < p.h - 3; fy += 10) {
             for (const off of [-faceWidth * 0.24, faceWidth * 0.24]) {
               const bx2 = p.x + fx * (faceDist + 0.62) + fz * off;
               const bz2 = p.z + fz * (faceDist + 0.62) - fx * off;
               balconyMats.push(mat4(bx2, fy, bz2, ry, 1, 1, 1));
-              if (rng() < 0.55) {
+              if (rng() < 0.4) {
                 wallAcMats.push(mat4(bx2 + fz * 2.1, fy - 1.7, bz2 - fx * 2.1, ry, 1, 1, 1));
               }
             }
@@ -226,9 +231,10 @@ export function buildCity(): City {
           const faceDist = (side < 2 ? p.d : p.w) / 2;
           signSpots.push({ x: p.x + fx * (faceDist + 0.35), y: topY + 2.6, z: p.z + fz * (faceDist + 0.35), ry, s: 1.45 }); // 立面外侧，不穿退台/女儿墙
         }
-        // 朝向最近道路的底层招牌位
+        // 朝向最近道路的底层招牌位（室内区段朝样板街一面不放：招牌/雨棚会侵入房间）
         if (rng() < 0.75) {
-          const side = Math.floor(rng() * 4);
+          let side = Math.floor(rng() * 4);
+          if (interiorZone && ((p.x > 0 && side === 2) || (p.x < 0 && side === 3))) side = (side + 1) % 4;
           const y = 4.55; // 招牌底 3.4：高于雨棚顶 3.25/橱窗顶 3.0，不被雨棚穿面
           if (side === 0) signSpots.push({ x: p.x, y, z: p.z - p.d / 2 - faceOut - 0.32, ry: Math.PI });
           else if (side === 1) signSpots.push({ x: p.x, y, z: p.z + p.d / 2 + faceOut + 0.32, ry: 0 });
@@ -245,7 +251,18 @@ export function buildCity(): City {
   group.add(slabs);
 
   const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-  facadeMats.forEach((m, i) => group.add(instanced(boxGeo, m, buildingMats[i], true)));
+  facadeMats.forEach((m, i) => {
+    const im = instanced(boxGeo, m, buildingMats[i], true);
+    // 每栋楼实例色微色调变化（亮度/冷暖 ±10%），同贴图不再整片同色重复
+    const c = new THREE.Color();
+    buildingMats[i].forEach((_, j) => {
+      const v = 0.84 + rng() * 0.28;
+      c.setRGB(v * (0.95 + rng() * 0.1), v, v * (0.95 + rng() * 0.1));
+      im.setColorAt(j, c);
+    });
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    group.add(im);
+  });
   const podiumTex = podiumTexture();
   const podiumMat = new THREE.MeshStandardMaterial({ map: podiumTex, bumpMap: podiumTex, bumpScale: 0.4, roughness: 0.7, metalness: 0.08, envMapIntensity: 0.5 });
   patchFacade(podiumMat);
@@ -380,7 +397,7 @@ export function buildCity(): City {
     return mergeGeometries(parts)!;
   })();
   const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, flatShading: false, emissive: 0x3a5c22, emissiveIntensity: 1.15 }); // 微自发光模拟叶片透光，背光面不死黑
-  const crowns = instanced(makeCrownGeo(1), crownMat, crownMats, false);
+  const crowns = instanced(makeCrownGeo(0), crownMat, crownMats, false); // 树冠 detail0+平滑法线+叶片贴图，省 18k tris 给行人
   crownColors.forEach((c, i) => crowns.setColorAt(i, c));
   if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
   group.add(crowns);
@@ -562,7 +579,7 @@ export function buildCity(): City {
 
   // ---------- 公交站 / 垃圾桶 / 护栏 ----------
   const busSpots: Array<[number, number, number]> = [
-    [10.6, -38, -Math.PI / 2], [-10.6, 42, Math.PI / 2], [70.6, 24, -Math.PI / 2],
+    [10.6, -58, -Math.PI / 2], [-10.6, 42, Math.PI / 2], [70.6, 24, -Math.PI / 2], // -58 避开云端咖啡店门（原 -38 正堵门洞）
     [-49.4, 10.6, Math.PI], [34, -70.6, 0], [-70.6, -30, Math.PI / 2],
     [250.6, -210, -Math.PI / 2], [-250.6, 180, Math.PI / 2], [210, 250.6, Math.PI], [-180, -250.6, 0],
   ];
