@@ -3,9 +3,10 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { facadeTextures, glowTexture, groundTexture, roadTexture, seededRng, sidewalkTexture, signTexture, storefrontTexture, zebraTexture, grassTexture, podiumTexture } from './textures';
 
-export const ROAD_LINES = [-180, -120, -60, 0, 60, 120, 180];
+export const ROAD_LINES = [-300, -240, -180, -120, -60, 0, 60, 120, 180, 240, 300]; // 扩图：±180→±300
+export const BLOCK_CENTERS = [-270, -210, -150, -90, -30, 30, 90, 150, 210, 270]; // 10x10=100 街区（原 6x6=36）
 export const ROAD_W = 16;
-export const WORLD_R = 196; // 可活动半径（方形边界）
+export const WORLD_R = 316; // 可活动半径（方形边界）
 
 export interface Aabb { minX: number; maxX: number; minZ: number; maxZ: number }
 /** 道具圆形碰撞体（树干/路灯/消防栓/长椅等），人物/汽车/NPC 共用推出。 */
@@ -80,20 +81,20 @@ export function buildCity(): City {
   const props: CircleCollider[] = [];
 
   // ---------- 地面 ----------
-  const groundTex = groundTexture(); groundTex.repeat.set(64, 64);
+  const groundTex = groundTexture(); groundTex.repeat.set(104, 104);
   const groundMat = new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.92, metalness: 0.02 });
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), groundMat);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(880, 880), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   group.add(ground);
 
   // ---------- 道路（InstancedMesh 长条，一次绘制全部 14 条） ----------
-  const roadTex = roadTexture(); roadTex.repeat.set(1, 26);
+  const roadTex = roadTexture(); roadTex.repeat.set(1, 41);
   const roadMat = new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.62, metalness: 0.08, envMapIntensity: 0.7, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
   const roadMats: THREE.Matrix4[] = [];
   for (const x of ROAD_LINES) roadMats.push(mat4(x, 0.03, 0, 0, 1, 1, 1));
   for (const z of ROAD_LINES) roadMats.push(mat4(0, 0.015, z, Math.PI / 2, 1, 1, 1));
-  const roadGeo = new THREE.PlaneGeometry(ROAD_W, 416);
+  const roadGeo = new THREE.PlaneGeometry(ROAD_W, 656);
   roadGeo.rotateX(-Math.PI / 2);
   const roads = instanced(roadGeo, roadMat, roadMats);
   roads.castShadow = false;
@@ -102,6 +103,7 @@ export function buildCity(): City {
   // 斑马线（交叉口四边，实例化白条）
   const zebraMats: THREE.Matrix4[] = [];
   for (const x of ROAD_LINES) for (const z of ROAD_LINES) {
+    if (Math.max(Math.abs(x), Math.abs(z)) > 180 && (x % 120 !== 0 || z % 120 !== 0)) continue; // 新区斑马线 LOD
     for (let i = -2; i <= 2; i++) {
       zebraMats.push(mat4(x + i * 2.6, 0.05, z - ROAD_W / 2 - 1.6, 0, 1, 1, 1));
       zebraMats.push(mat4(x + i * 2.6, 0.05, z + ROAD_W / 2 + 1.6, 0, 1, 1, 1));
@@ -144,11 +146,12 @@ export function buildCity(): City {
   const pipeMats: THREE.Matrix4[] = [];
   let buildingCount = 0;
 
-  const blockCenters = [-150, -90, -30, 30, 90, 150];
+  const blockCenters = BLOCK_CENTERS;
   for (const bx of blockCenters) {
     for (const bz of blockCenters) {
       slabMats.push(mat4(bx, 0.09, bz, 0, 1, 1, 1));
       const distC = Math.hypot(bx, bz);
+      const outer = Math.max(Math.abs(bx), Math.abs(bz)) > 150; // 新区 LOD：省阳台/墙面空调/排水管，守三角面
       const pattern = rng();
       const plots: Array<{ x: number; z: number; w: number; d: number; h: number }> = [];
       if (pattern < 0.34) {
@@ -188,17 +191,17 @@ export function buildCity(): City {
           roofMats.push(mat4(p.x, topY + 0.18, p.z, 0, p.w + 0.5, 0.36, p.d + 0.5));
         }
         if (rng() < 0.85) acMats.push(mat4(p.x + (rng() - 0.5) * p.w * 0.5, topY + 0.85, p.z + (rng() - 0.5) * p.d * 0.5, rng() * 3, 1, 1, 1));
-        if (rng() < 0.5) acMats.push(mat4(p.x + (rng() - 0.5) * p.w * 0.6, topY + 0.7, p.z + (rng() - 0.5) * p.d * 0.6, rng() * 3, 0.7, 0.8, 0.7));
+        if (!outer && rng() < 0.5) acMats.push(mat4(p.x + (rng() - 0.5) * p.w * 0.6, topY + 0.7, p.z + (rng() - 0.5) * p.d * 0.6, rng() * 3, 0.7, 0.8, 0.7));
         const cw = p.w / 2 + faceOut, cd = p.d / 2 + faceOut;
         colliders.push({ minX: p.x - cw, maxX: p.x + cw, minZ: p.z - cd, maxZ: p.z + cd });
         buildingCount++;
         aoMats.push(mat4(p.x, 0.2, p.z, 0, p.w + faceOut * 2 + 5, 1, p.d + faceOut * 2 + 5));
-        // 排水管（两角竖管）
-        for (const [px, pz] of [[p.x - p.w / 2 - 0.14, p.z - p.d / 2 + 0.6], [p.x + p.w / 2 + 0.14, p.z + p.d / 2 - 0.6]] as Array<[number, number]>) {
+        // 排水管（两角竖管，新区简化跳过）
+        if (!outer) for (const [px, pz] of [[p.x - p.w / 2 - 0.14, p.z - p.d / 2 + 0.6], [p.x + p.w / 2 + 0.14, p.z + p.d / 2 - 0.6]] as Array<[number, number]>) {
           pipeMats.push(mat4(px, 0.18 + p.h / 2, pz, 0, 1, p.h, 1));
         }
         // 阳台 + 墙面空调外机（住宅/石材楼，朝随机一面）
-        if (variant !== 1 && p.h > 14 && rng() < 0.62) {
+        if (!outer && variant !== 1 && p.h > 14 && rng() < 0.62) {
           const side = Math.floor(rng() * 4);
           const ry = [Math.PI, 0, -Math.PI / 2, Math.PI / 2][side];
           const fx = Math.sin(ry), fz = Math.cos(ry);
@@ -254,7 +257,7 @@ export function buildCity(): City {
   const skylineMats: THREE.Matrix4[] = [];
   for (let i = 0; i < 90; i++) {
     const a = (i / 90) * Math.PI * 2 + rng() * 0.05;
-    const r = 300 + rng() * 130;
+    const r = 470 + rng() * 170;
     const h = 40 + rng() * 110;
     skylineMats.push(mat4(Math.cos(a) * r, h / 2, Math.sin(a) * r, rng() * 3, 26 + rng() * 30, h, 26 + rng() * 30));
   }
@@ -267,8 +270,9 @@ export function buildCity(): City {
   const headMats: THREE.Matrix4[] = [];
   const glowPos: number[] = [];
   for (const x of ROAD_LINES) {
-    for (let z = -195; z <= 195; z += 30) {
+    for (let z = -315; z <= 315; z += 30) {
       if (ROAD_LINES.some((l) => Math.abs(z - l) < 12)) continue;
+      if ((Math.abs(x) > 180 || Math.abs(z) > 195) && ((z + 315) / 30) % 2 === 1) continue; // 新区路灯间距 60m
       const side = ((z / 30) % 2 === 0) ? 1 : -1;
       const lx = x + side * (ROAD_W / 2 + 1.1);
       poleMats.push(mat4(lx, 2.9, z, 0, 1, 1, 1));
@@ -278,8 +282,9 @@ export function buildCity(): City {
     }
   }
   for (const z of ROAD_LINES) {
-    for (let x = -195; x <= 195; x += 30) {
+    for (let x = -315; x <= 315; x += 30) {
       if (ROAD_LINES.some((l) => Math.abs(x - l) < 12)) continue;
+      if ((Math.abs(z) > 180 || Math.abs(x) > 195) && ((x + 315) / 30) % 2 === 1) continue;
       const side = ((x / 30) % 2 === 0) ? 1 : -1;
       const lz = z + side * (ROAD_W / 2 + 1.1);
       poleMats.push(mat4(x, 2.9, lz, 0, 1, 1, 1));
@@ -308,8 +313,11 @@ export function buildCity(): City {
 
   // ---------- 树（树干+树冠实例化，树冠逐实例变色） ----------
   const trunkMats: THREE.Matrix4[] = [];
+  const trunkOuterMats: THREE.Matrix4[] = [];
   const crownMats: THREE.Matrix4[] = [];
   const crownColors: THREE.Color[] = [];
+  const crownOuterMats: THREE.Matrix4[] = []; // 新区树冠低模 LOD（detail0）
+  const crownOuterColors: THREE.Color[] = [];
   for (const bx of blockCenters) {
     for (const bz of blockCenters) {
       for (let i = -1; i <= 1; i++) {
@@ -318,13 +326,15 @@ export function buildCity(): City {
           [bx - 21.4, bz + i * 15], [bx + 21.4, bz + i * 15],
         ] as Array<[number, number]>) {
           if (Math.abs(tx) < 12 && tz > -92 && tz < 16) continue; // 样板街走廊已有行道树，避免树冠盖招牌
-          if (rng() < 0.65) continue;
+          const outerTree = Math.max(Math.abs(bx), Math.abs(bz)) > 150;
+          if (rng() < (outerTree ? 0.8 : 0.65)) continue; // 新区树密度 LOD
           const s = 0.85 + rng() * 0.5;
-          trunkMats.push(mat4(tx, 1.1 * s, tz, 0, s, s, s));
+          (outerTree ? trunkOuterMats : trunkMats).push(mat4(tx, 1.1 * s, tz, 0, s, s, s));
           props.push({ x: tx, z: tz, r: 0.34 * s });
-          crownMats.push(mat4(tx, (2.2 + 1.15) * s, tz, rng() * 3, s, s * (0.9 + rng() * 0.35), s));
-          // 实例色与叶片贴图相乘：此前 L=0.3~0.42 再乘暗色贴图=黑团；提亮到 L=0.62~0.78
-          crownColors.push(new THREE.Color().setHSL(0.27 + rng() * 0.07, 0.32, 0.62 + rng() * 0.16));
+          const crownMat4 = mat4(tx, (2.2 + 1.15) * s, tz, rng() * 3, s, s * (0.9 + rng() * 0.35), s);
+          const crownColor = new THREE.Color().setHSL(0.27 + rng() * 0.07, 0.32, 0.62 + rng() * 0.16);
+          if (Math.max(Math.abs(bx), Math.abs(bz)) > 150) { crownOuterMats.push(crownMat4); crownOuterColors.push(crownColor); }
+          else { crownMats.push(crownMat4); crownColors.push(crownColor); }
         }
       }
     }
@@ -342,16 +352,18 @@ export function buildCity(): City {
     }
     return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)))!;
   })();
-  group.add(instanced(trunkGeo,
-    new THREE.MeshStandardMaterial({ color: 0x453322, roughness: 0.97 }), trunkMats));
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x453322, roughness: 0.97 });
+  group.add(instanced(trunkGeo, trunkMat, trunkMats));
+  const trunkOuterGeo = new THREE.CylinderGeometry(0.1, 0.18, 2.3, 5); trunkOuterGeo.translate(0, 0.05, 0);
+  group.add(instanced(trunkOuterGeo, trunkMat, trunkOuterMats)); // 新区树干无分叉 LOD
   // 树冠：两团错位球体 + 顶点扰动，避免面片/棒棒糖感
-  const crownGeo = (() => {
+  const makeCrownGeo = (detail: number) => (() => {
     const rngC = seededRng(31337);
     const parts: THREE.BufferGeometry[] = [];
     const blobs: Array<[number, number, number, number]> = [[0, 0.25, 0, 1.45], [0.72, -0.32, 0.42, 0.98]]; // 两团 detail1 控制三角面
     for (const [ox, oy, oz, r] of blobs) {
       // detail=1 + 索引几何扰动后算法线：平滑法线告别黑色尖刺/伞状切面
-      const g = mergeVertices(new THREE.IcosahedronGeometry(r, 1)); // 焊接重复顶点后算法线=平滑
+      const g = mergeVertices(new THREE.IcosahedronGeometry(r, detail)); // 焊接重复顶点后算法线=平滑
       const pos = g.attributes.position as THREE.BufferAttribute;
       const v = new THREE.Vector3();
       const seen = new Map<string, number>();
@@ -368,10 +380,14 @@ export function buildCity(): City {
     return mergeGeometries(parts)!;
   })();
   const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, flatShading: false, emissive: 0x3a5c22, emissiveIntensity: 1.15 }); // 微自发光模拟叶片透光，背光面不死黑
-  const crowns = instanced(crownGeo, crownMat, crownMats, false);
+  const crowns = instanced(makeCrownGeo(1), crownMat, crownMats, false);
   crownColors.forEach((c, i) => crowns.setColorAt(i, c));
   if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
   group.add(crowns);
+  const crownsOuter = instanced(makeCrownGeo(0), crownMat, crownOuterMats, false); // 新区树冠 LOD：40 三角/棵
+  crownOuterColors.forEach((c, i) => crownsOuter.setColorAt(i, c));
+  if (crownsOuter.instanceColor) crownsOuter.instanceColor.needsUpdate = true;
+  group.add(crownsOuter);
 
   // ---------- 霓虹招牌（6 种原创店名，各一个 InstancedMesh）+ 地面倒影条 ----------
   const signDefs = [
@@ -484,14 +500,16 @@ export function buildCity(): City {
   const drainMats: THREE.Matrix4[] = [];
   const bayMats: THREE.Matrix4[] = [];
   for (const line of ROAD_LINES) {
-    for (let a = -186; a <= 186; a += 31) {
+    for (let a = -306; a <= 306; a += 31) {
       if (ROAD_LINES.some((l) => Math.abs(a - l) < 11)) continue;
-      manholeMats.push(mat4(line + ((a / 31) % 2 === 0 ? 2.2 : -2.2), 0.045, a + 7, 0, 1, 1, 1));
-      drainMats.push(mat4(line + ROAD_W / 2 - 0.35, 0.05, a, 0, 1, 1, 1));
-      drainMats.push(mat4(a, 0.05, line - ROAD_W / 2 + 0.35, Math.PI / 2, 1, 1, 1));
+      if (Math.abs(line) <= 180 && Math.abs(a) <= 195 || ((a + 306) / 31) % 2 === 0) {
+        manholeMats.push(mat4(line + ((a / 31) % 2 === 0 ? 2.2 : -2.2), 0.045, a + 7, 0, 1, 1, 1));
+        drainMats.push(mat4(line + ROAD_W / 2 - 0.35, 0.05, a, 0, 1, 1, 1));
+        drainMats.push(mat4(a, 0.05, line - ROAD_W / 2 + 0.35, Math.PI / 2, 1, 1, 1));
+      }
     }
-    if (Math.abs(line) <= 60) {
-      for (let a = -186; a <= 186; a += 6.2) {
+    if (Math.abs(line) <= 240) {
+      for (let a = -306; a <= 306; a += 6.2) {
         if (ROAD_LINES.some((l) => Math.abs(a - l) < 12)) continue;
         bayMats.push(mat4(line + 6.9, 0.055, a, 0, 1, 1, 1));
         bayMats.push(mat4(a, 0.055, line - 6.9, Math.PI / 2, 1, 1, 1));
@@ -516,7 +534,7 @@ export function buildCity(): City {
   const tlPoleMats: THREE.Matrix4[] = [];
   const tlHeadMats: THREE.Matrix4[] = [];
   const tlDiscMats: Record<'ns' | 'ew', THREE.Matrix4[][]> = { ns: [[], [], []], ew: [[], [], []] };
-  for (const ix of [-60, 0, 60]) for (const iz of [-60, 0, 60]) {
+  for (const ix of [-240, -120, 0, 120, 240]) for (const iz of [-240, -120, 0, 120, 240]) {
     for (const [ox, oz] of [[9.6, 9.6], [-9.6, 9.6], [-9.6, -9.6], [9.6, -9.6]] as Array<[number, number]>) {
       const x = ix + ox, z = iz + oz;
       const ry = Math.atan2(-ox, -oz);
@@ -546,6 +564,7 @@ export function buildCity(): City {
   const busSpots: Array<[number, number, number]> = [
     [10.6, -38, -Math.PI / 2], [-10.6, 42, Math.PI / 2], [70.6, 24, -Math.PI / 2],
     [-49.4, 10.6, Math.PI], [34, -70.6, 0], [-70.6, -30, Math.PI / 2],
+    [250.6, -210, -Math.PI / 2], [-250.6, 180, Math.PI / 2], [210, 250.6, Math.PI], [-180, -250.6, 0],
   ];
   const busPostMats: THREE.Matrix4[] = [];
   const busRoofMats: THREE.Matrix4[] = [];
@@ -597,7 +616,7 @@ export function buildCity(): City {
     return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)))!;
   })();
   const railMats: THREE.Matrix4[] = [];
-  for (const ix of [-60, 0, 60]) for (const iz of [-60, 0, 60]) {
+  for (const ix of [-240, 0, 240]) for (const iz of [-240, 0, 240]) { // 护栏只主路口，省三角面
     railMats.push(mat4(ix + 13.5, 0.18, iz + 9.7, 0, 1, 1, 1));
     railMats.push(mat4(ix - 13.5, 0.18, iz - 9.7, 0, 1, 1, 1));
     railMats.push(mat4(ix + 9.7, 0.18, iz - 13.5, Math.PI / 2, 1, 1, 1));
@@ -618,7 +637,7 @@ export function buildCity(): City {
   const grassMats: THREE.Matrix4[] = [];
   for (const bx of blockCenters) for (const bz of blockCenters) {
     for (let i = 0; i < 7; i++) {
-      if (rng() < 0.3) continue;
+      if (rng() < (Math.max(Math.abs(bx), Math.abs(bz)) > 150 ? 0.65 : 0.3)) continue;
       const edge = Math.floor(rng() * 4);
       const t = (rng() - 0.5) * 38;
       const bx2 = bx + (edge === 0 ? t : edge === 1 ? t : edge === 2 ? -20.9 : 20.9);
@@ -646,7 +665,7 @@ export function buildCity(): City {
     return g.index ? g.toNonIndexed() : g;
   })();
   const bushes = instanced(bushGeo,
-    new THREE.MeshStandardMaterial({ color: 0xdceccf, roughness: 0.97, flatShading: false, emissive: 0x2e4d1a, emissiveIntensity: 0.9 }), bushMats, true);
+    new THREE.MeshStandardMaterial({ color: 0xdceccf, roughness: 0.97, flatShading: false, emissive: 0x2e4d1a, emissiveIntensity: 0.9 }), bushMats, false); // 灌木不投影，省 shadow pass
   bushColors.forEach((c, i) => bushes.setColorAt(i, c));
   if (bushes.instanceColor) bushes.instanceColor.needsUpdate = true;
   group.add(bushes);
@@ -666,9 +685,9 @@ export function buildCity(): City {
   group.add(ao);
 
   const puddleMats: THREE.Matrix4[] = [];
-  for (let i = 0; i < 130; i++) {
+  for (let i = 0; i < 210; i++) {
     const line = ROAD_LINES[Math.floor(rng() * ROAD_LINES.length)];
-    const along = -190 + rng() * 380;
+    const along = -310 + rng() * 620;
     const off = (rng() - 0.5) * 11;
     const sc = 0.7 + rng() * 1.7;
     if (rng() < 0.5) puddleMats.push(mat4(line + off, 0.055, along, rng() * 3, sc, 1, sc * (0.55 + rng() * 0.5)));
@@ -687,7 +706,7 @@ export function buildCity(): City {
   return {
     group, colliders, props, facadeMats, signMats, shopMat: shopMatRef.current!, lampHeadMat, lampGlowMat, streakMat,
     roadMat, groundMat, neonSpots, trafficMats, puddleMat, crownMat,
-    stats: { buildings: buildingCount, lamps: poleMats.length, trees: trunkMats.length, signs: signSpots.length },
+    stats: { buildings: buildingCount, lamps: poleMats.length, trees: trunkMats.length + trunkOuterMats.length, signs: signSpots.length },
   };
 }
 

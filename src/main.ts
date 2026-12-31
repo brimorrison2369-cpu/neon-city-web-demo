@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import './style.css';
-import { buildCity, resolveCollisions, resolvePropCollisions, ROAD_LINES, type City } from './city';
+import { buildCity, resolveCollisions, resolvePropCollisions, ROAD_LINES, BLOCK_CENTERS, WORLD_R, type City } from './city';
 import { animatePerson, makeCar, makePerson, sharedHeadlightMat, sharedTaillightMat, spinWheels, type Car, type Person } from './characters';
 import { seededRng } from './textures';
 import { AnimatedCharacter, buildSampleStreet, loadAssets, makeRealCar, type SampleStreet } from './sample';
@@ -157,6 +157,9 @@ async function init(): Promise<void> {
   const parkedDefs: Array<[number, number, number, number]> = [
     [0x334155, -6.1, -44, 0], [0xe2e8f0, 6.1, -16, Math.PI], [0x0f766e, -6.1, -8, 0],
     [0xf59e0b, 6.1, 14, Math.PI], [0x6d28d9, -65.6, -18, 0],
+    // 新区停放车（扩图）
+    [0x0ea5e9, 246.1, -210, Math.PI], [0xdc2626, -246.1, 150, 0], [0x65a30d, 210, 246.1, -Math.PI / 2],
+    [0xf8fafc, -150, -246.1, Math.PI / 2], [0x7c3aed, 126.1, 270, Math.PI], [0xea580c, -270, 126.1, -Math.PI / 2],
   ];
   for (const [color, x, z, h] of parkedDefs) {
     const c = makeCar(color, rng() < 0.3);
@@ -169,13 +172,13 @@ async function init(): Promise<void> {
 
   const traffic: Traffic[] = [];
   const trafficColors = [0x64748b, 0x1e40af, 0x7f1d1d, 0x365314, 0x78350f, 0x155e75, 0x4a044e, 0x27272a, 0xb45309];
-  for (let i = 0; i < 7; i++) {
-    const car = makeCar(trafficColors[i], i % 4 === 0);
+  for (let i = 0; i < 11; i++) { // 扩图后交通车 7→11，路线覆盖新区
+    const car = makeCar(trafficColors[i % trafficColors.length], i % 4 === 0);
     const axis: 'x' | 'z' = i % 2 === 0 ? 'z' : 'x';
-    const line = ROAD_LINES[1 + Math.floor(rng() * 5)];
+    const line = ROAD_LINES[Math.floor(rng() * ROAD_LINES.length)];
     const dir: 1 | -1 = rng() < 0.5 ? 1 : -1;
     const lane = line + dir * -3.6; // 靠右行驶
-    const along = -170 + rng() * 340;
+    const along = -300 + rng() * 600;
     if (axis === 'z') car.group.position.set(lane, 0.03, along);
     else car.group.position.set(along, 0.03, lane);
     car.heading = axis === 'z' ? (dir > 0 ? Math.PI : 0) : (dir > 0 ? -Math.PI / 2 : Math.PI / 2);
@@ -190,7 +193,7 @@ async function init(): Promise<void> {
     [0xe63946, 0x374151], [0xf4a261, 0x1e3a8a], [0x2a9d8f, 0x1f2937], [0xef6fb0, 0x4c1d95],
     [0x38bdf8, 0x78350f], [0xf8fafc, 0x0f172a], [0xa3e635, 0x3f3f46], [0xfacc15, 0x7c2d12],
   ];
-  const blockCenters = [-150, -90, -30, 30, 90, 150];
+  const blockCenters = BLOCK_CENTERS;
   const makeNpc = (i: number, waypoints: Waypoint[], wp: number, pos: THREE.Vector3): void => {
     const [shirt, pants] = npcColors[i % npcColors.length];
     const person = makePerson(shirt, pants, i + 11);
@@ -216,10 +219,10 @@ async function init(): Promise<void> {
     const pos = route[wp].pos.clone().lerp(route[(wp + 1) % 4].pos, 0.15 + rng() * 0.7);
     makeNpc(i, route, (wp + 1) % 4, pos);
   }
-  // 街区行人（12 人）：绕街区人行道巡逻
-  for (let i = 0; i < 12; i++) {
-    const bx = i < 4 ? 30 : blockCenters[Math.floor(rng() * 6)];
-    const bz = i < 4 ? 30 : blockCenters[Math.floor(rng() * 6)];
+  // 街区行人（18 人）：绕街区人行道巡逻，含新区街区
+  for (let i = 0; i < 18; i++) {
+    const bx = i < 4 ? 30 : blockCenters[Math.floor(rng() * blockCenters.length)];
+    const bz = i < 4 ? 30 : blockCenters[Math.floor(rng() * blockCenters.length)];
     const r = 20.2;
     const corners: Waypoint[] = [
       { pos: new THREE.Vector3(bx - r, 0.18, bz - r) }, { pos: new THREE.Vector3(bx + r, 0.18, bz - r) },
@@ -353,8 +356,8 @@ async function init(): Promise<void> {
   }
 
   function nextMission(): void {
-    const lineX = ROAD_LINES[1 + Math.floor(rng() * 5)];
-    const lineZ = ROAD_LINES[1 + Math.floor(rng() * 5)];
+    const lineX = ROAD_LINES[Math.floor(rng() * ROAD_LINES.length)]; // 任务点分布到新区
+    const lineZ = ROAD_LINES[Math.floor(rng() * ROAD_LINES.length)];
     missionPos.set(lineX + (rng() - 0.5) * 6, 0, lineZ + (rng() - 0.5) * 6);
     const d = missionPos.distanceTo(playerPos);
     missionReward = Math.round(120 + d * 1.1);
@@ -610,7 +613,7 @@ async function init(): Promise<void> {
     skyDome.position.copy(camera.position);
     (scene.fog as THREE.Fog).color.copy(skyTmp);
     (scene.fog as THREE.Fog).near = THREE.MathUtils.lerp(95, 34, wet);
-    (scene.fog as THREE.Fog).far = THREE.MathUtils.lerp(430, 210, wet);
+    (scene.fog as THREE.Fog).far = THREE.MathUtils.lerp(560, 240, wet); // 扩图后远景可见新区天际线
 
     focus.copy(mode === 'drive' ? currentCar.group.position : playerPos);
     const sunDir = new THREE.Vector3(Math.cos(sunAngle), Math.max(elev, -0.4), 0.45).normalize();
@@ -675,14 +678,14 @@ async function init(): Promise<void> {
   // ---------- 小地图 ----------
   const mini = ($('minimap') as HTMLCanvasElement).getContext('2d')!;
   function drawMinimap(t: number): void {
-    const S = 132, scale = S / 430;
+    const S = 132, scale = S / 620; // 扩图：小地图视野 430→620m 仍可读
     const px = (x: number) => S / 2 + (x - focus.x) * scale;
     const pz = (z: number) => S / 2 + (z - focus.z) * scale;
     mini.clearRect(0, 0, S, S);
     mini.fillStyle = 'rgba(16,22,36,0.9)';
     mini.fillRect(0, 0, S, S);
     mini.strokeStyle = 'rgba(148,163,184,0.75)';
-    mini.lineWidth = 4;
+    mini.lineWidth = 3;
     for (const l of ROAD_LINES) {
       mini.beginPath(); mini.moveTo(px(l), 0); mini.lineTo(px(l), S); mini.stroke();
       mini.beginPath(); mini.moveTo(0, pz(l)); mini.lineTo(S, pz(l)); mini.stroke();
@@ -1078,8 +1081,8 @@ async function init(): Promise<void> {
       if (t.axis === 'z') p.z += t.dir * t.car.speed * dt;
       else p.x += t.dir * t.car.speed * dt;
       p.y = groundY(p.x, p.z);
-      if (Math.abs(t.axis === 'z' ? p.z : p.x) > 208) {
-        if (t.axis === 'z') p.z = -208 * t.dir; else p.x = -208 * t.dir;
+      if (Math.abs(t.axis === 'z' ? p.z : p.x) > WORLD_R + 12) {
+        if (t.axis === 'z') p.z = -(WORLD_R + 12) * t.dir; else p.x = -(WORLD_R + 12) * t.dir;
       }
       t.car.group.visible = p.distanceTo(camera.position) < 70; // 距离裁剪
       t.car.detail.visible = p.distanceTo(camera.position) < 70;
