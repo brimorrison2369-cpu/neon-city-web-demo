@@ -246,9 +246,9 @@ export function buildSampleStreet(city: City, assets: Assets | null): SampleStre
       // 窗格：5 列 × 楼层
       const ry = side > 0 ? -Math.PI / 2 : Math.PI / 2;
       const faceX = side * 11.22;
-      const floors = Math.floor((h - 4.5) / 3.1);
+      const floors = Math.floor((h - 6.2) / 3.0);
       for (let f = 0; f < floors; f++) {
-        const wy = 5.1 + f * 3.1;
+        const wy = 6.9 + f * 3.0; // 首层窗底 5.89，高于招牌顶 5.7，招牌不压窗框/阳台
         for (let c = 0; c < 5; c++) {
           const wz = zc - 5.2 + c * 2.6;
           dummy.position.set(faceX, wy, wz); dummy.rotation.set(0, ry, 0); dummy.scale.set(1, 1, 1);
@@ -266,11 +266,11 @@ export function buildSampleStreet(city: City, assets: Assets | null): SampleStre
       pushMat(entryMats, side * 11.2, 1.7, zc, 0, 0.3, 3.4, 4.6);
       pushMat(canopyMats, side * 10.6, 3.55, zc, 0, 1.7, 0.14, 9.5);
       // 只放一张朝向街道的面片：背面再放一张会在对侧看到镜像文字（审计 H4）
-      pushMat(signBuckets[signIdx++ % signDefs.length], side * 11.18, 4.85, zc, ry);
+      pushMat(signBuckets[signIdx++ % signDefs.length], side * 11.1, 4.75, zc, ry); // 立面 11.25 外 0.15 支架间距
       // 商铺内透光：橱窗后暖光内景面（店内灯光/货架剪影感），不再纯黑洞
       pushMat(shopGlowMats, side * 11.02, 1.62, zc, ry);
       // 空调外机 GLB（Poly Haven exterior_aircon_unit, CC0）：收集摆放，稍后实例化
-      for (const [ay, az] of [[6.4, zc - 4]] as Array<[number, number]>) {
+      for (const [ay, az] of [[6.4, zc - 5.4]] as Array<[number, number]>) { // 避开招牌横向范围 zc±3.5
         if (ay > h - 2) continue;
         if (i % 3 === 0) airconPlacements.push({ targetH: 0.72, x: side * 10.95, y: ay, z: az, ry });
       }
@@ -296,7 +296,7 @@ export function buildSampleStreet(city: City, assets: Assets | null): SampleStre
       map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.55, roughness: 0.6,
     });
     city.signMats.push(m);
-    addInst(new THREE.PlaneGeometry(7.6, 2.35), m, signBuckets[k]);
+    addInst(new THREE.PlaneGeometry(7.0, 1.9), m, signBuckets[k]); // 高 3.8..5.7：雨棚顶 3.62 与窗底 5.89 之间
   });
   const shopTex = storefrontTexture();
   addInst(new THREE.PlaneGeometry(8.6, 3.1), new THREE.MeshStandardMaterial({
@@ -357,7 +357,7 @@ export function buildSampleStreet(city: City, assets: Assets | null): SampleStre
       const treeP: PropPlacement[] = [];
       for (const side of [-1, 1]) {
         for (let z = -82; z <= -6; z += 28) {
-          treeP.push({ targetH: 6.4 + ((z * 7) % 3) * 0.35, x: side * 10.05, y: 0.2, z: z + (side > 0 ? 3 : 0), ry: z * 1.37 });
+          treeP.push({ targetH: 6.4 + ((z * 7) % 3) * 0.35, x: side * 10.05, y: 0.2, z: z + (side > 0 ? 10 : 7), ry: z * 1.37 }); // 树在招牌之间，不正挡招牌中心
         }
       }
       for (const p of treeP) city.props.push({ x: p.x, z: p.z, r: 0.38 });
@@ -515,7 +515,7 @@ export class AnimatedCharacter {
 }
 
 /** Khronos CarConcept 写实轿车（CC BY 4.0）：归一化尺寸/朝向，车轮枢轴保留转向+滚动。 */
-function mergeCarSimple(root: THREE.Object3D, meshes: THREE.Mesh[], tint?: number, castShadow = false): void {
+function mergeCarSimple(root: THREE.Object3D, meshes: THREE.Mesh[], tint?: number, castShadow = false, correctionYaw = 0): void {
   // LOD 车：按车漆/玻璃/灯光/其余四类合并，顶点色烘焙材质色，每辆约 4 个网格
   root.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
@@ -536,7 +536,18 @@ function mergeCarSimple(root: THREE.Object3D, meshes: THREE.Mesh[], tint?: numbe
       geo.setAttribute('uv', new THREE.BufferAttribute(arr, 2));
     } else geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 2), 2));
     if (!geo.attributes.normal) geo.computeVertexNormals();
-    const col = new THREE.Color(name.startsWith('Paint') && tint !== undefined ? tint : (mat.color ? mat.color.getHex() : 0x888888));
+    // 顶点色恢复材质信息：贴图材质（胎侧/刹车盘）mat.color 为白，必须按名给色；
+    // 灯光类用 emissive 色（baseColor 近黑）；tint 只染主车漆 Paint 1，深色饰板 Paint 2 保留
+    const namedColors: Record<string, number> = {
+      Tireside: 0x17181a, Tiretread: 0x101112, Rim1: 0x2b2f36, Rim2: 0xaeb6c2,
+      Disc: 0x878e99, Brake: 0xb01218, Mechanical: 0x22252a, Mirror: 0xd7e3ee, License: 0xdfe3e6,
+    };
+    let col: THREE.Color;
+    if (name.startsWith('Paint 1') && tint !== undefined) col = new THREE.Color(tint).multiplyScalar(0.88);
+    else if (cat === 'light' && mat.emissive) col = mat.emissive.clone();
+    else if (namedColors[name] !== undefined) col = new THREE.Color(namedColors[name]);
+    else if (!name) col = new THREE.Color(0x14161a); // 内饰件
+    else col = new THREE.Color(mat.color ? mat.color.getHex() : 0x888888);
     const n = geo.attributes.position.count;
     const arr = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { arr[i * 3] = col.r; arr[i * 3 + 1] = col.g; arr[i * 3 + 2] = col.b; }
@@ -548,13 +559,16 @@ function mergeCarSimple(root: THREE.Object3D, meshes: THREE.Mesh[], tint?: numbe
       geo.setAttribute(attrName, new THREE.BufferAttribute(farr, 3));
     }
     geo.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, mesh.matrixWorld));
+    // 车轮烘焙转向校正：绕枢轴（轮心）yaw 回正，滚动轴与轮轴同为本地 X
+    if (correctionYaw) geo.applyMatrix4(new THREE.Matrix4().makeRotationY(correctionYaw));
     cats[cat].push(geo);
   }
   for (const mesh of meshes) mesh.removeFromParent();
   const mats: Record<string, THREE.Material> = {
-    body: new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.08, clearcoat: 0.7, clearcoatRoughness: 0.2, envMapIntensity: 1.3 }),
-    glass: new THREE.MeshPhysicalMaterial({ color: 0x16222e, roughness: 0.06, metalness: 0.1, transparent: true, opacity: 0.82, envMapIntensity: 2.0 }),
-    light: new THREE.MeshStandardMaterial({ vertexColors: true, emissive: 0xffffff, emissiveIntensity: 0.35, roughness: 0.3 }),
+    // 降清漆/环境反射防银白车漆过曝发软；玻璃半透带反射不再纯黑；灯光靠顶点色自发光
+    body: new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.05, clearcoat: 0.45, clearcoatRoughness: 0.28, envMapIntensity: 0.85 }),
+    glass: new THREE.MeshPhysicalMaterial({ color: 0x39536b, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.66, envMapIntensity: 1.7 }),
+    light: new THREE.MeshStandardMaterial({ vertexColors: true, emissive: 0xffffff, emissiveIntensity: 0.3, roughness: 0.3 }),
   };
   for (const [cat, geos] of Object.entries(cats)) {
     if (!geos.length) continue;
@@ -618,23 +632,24 @@ export function makeRealCar(gltf: GLTF, tint?: number, castShadow = true, simple
     wheel.getWorldPosition(wp);
     const steerPivot = new THREE.Group();
     steerPivot.position.copy(wrap.worldToLocal(wp.clone()));
-    // 车轴对齐：取车轮本地 X 轴（轮轴）在车身空间的朝向，反向 yaw 抵消烘焙转向角
+    // 烘焙转向校正：CarConcept 前轮节点带 30° 展示转向，轮轴在车身空间为 (-0.866,0,-0.5)。
+    // 上一版 alignPivot 符号反了且 attach 保世界变换使校正失效，滚动轴与轮轴差 60°，
+    // 行驶滚动时轮面翻进轮拱消失。正确做法：枢轴只做转向/滚动（轴=本地 X），
+    // 把回正 yaw 直接烘进合并几何，静止即回正、滚动轴与轮轴重合。
     const wheelQuat = new THREE.Quaternion();
     wheel.getWorldQuaternion(wheelQuat);
     const axle = new THREE.Vector3(1, 0, 0).applyQuaternion(wheelQuat);
-    // 左右轮轮轴分别指向 ±X，按符号求抵消烘焙转向角所需的 yaw
-    const alignYaw = Math.atan2(axle.z * Math.sign(axle.x || 1), Math.abs(axle.x));
-    const alignPivot = new THREE.Group();
-    alignPivot.rotation.y = alignYaw;
+    let correctionYaw = Math.atan2(axle.z, axle.x) - (axle.x >= 0 ? 0 : Math.PI);
+    while (correctionYaw > Math.PI) correctionYaw -= Math.PI * 2;
+    while (correctionYaw < -Math.PI) correctionYaw += Math.PI * 2;
     const spinPivot = new THREE.Group();
-    steerPivot.add(alignPivot);
-    alignPivot.add(spinPivot);
+    steerPivot.add(spinPivot);
     wrap.add(steerPivot);
     wrap.updateMatrixWorld(true);
     spinPivot.attach(wheel);
     const wheelMeshes: THREE.Mesh[] = [];
     wheel.traverse((o) => { if (o instanceof THREE.Mesh) wheelMeshes.push(o); });
-    mergeCarSimple(spinPivot, wheelMeshes);
+    mergeCarSimple(spinPivot, wheelMeshes, undefined, castShadow, correctionYaw);
     wheelSpins.push(spinPivot);
     if (name.includes('Front')) frontWheels.push(steerPivot);
   }

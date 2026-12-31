@@ -162,7 +162,7 @@ async function init(): Promise<void> {
   }
 
   const traffic: Traffic[] = [];
-  const trafficColors = [0x94a3b8, 0x1e40af, 0x7f1d1d, 0x365314, 0x78350f, 0x155e75, 0x4a044e, 0x27272a, 0xb45309];
+  const trafficColors = [0x64748b, 0x1e40af, 0x7f1d1d, 0x365314, 0x78350f, 0x155e75, 0x4a044e, 0x27272a, 0xb45309];
   for (let i = 0; i < 7; i++) {
     const car = makeCar(trafficColors[i], i % 4 === 0);
     const axis: 'x' | 'z' = i % 2 === 0 ? 'z' : 'x';
@@ -239,10 +239,10 @@ async function init(): Promise<void> {
       npcAnims.set(i, anim);
     });
     // 汽车：玩家车用写实 GLB 高模版，停放/交通车用减面版变色（Kenney 已退役）
-    const parkedTints = [undefined, 0x334155, 0xd7dde6, 0x0f766e, 0xf59e0b, 0x6d28d9];
+    const parkedTints = [undefined, 0x334155, 0x93a3b5, 0x0f766e, 0xf59e0b, 0x6d28d9];
     parked.forEach((car, i) => {
       const visual = i === 0
-        ? makeRealCar(assets.cars.real)
+        ? makeRealCar(assets.cars.real, 0xb30d1e)
         : makeRealCar(assets.cars.lod, parkedTints[i % parkedTints.length], false, true);
       for (const child of [...car.group.children]) child.visible = false;
       car.group.add(visual.group);
@@ -988,6 +988,11 @@ async function init(): Promise<void> {
         playerChildren: player.group.children.map((c) => ({ type: c.type, visible: c.visible })),
         playerBox: (() => { const b = new THREE.Box3().setFromObject(player.group); return { min: b.min.toArray(), max: b.max.toArray() }; })(),
         cameraPos: camera.position.toArray(),
+        carBox: (() => { const b = new THREE.Box3().setFromObject(playerCar.group); return { min: b.min.toArray(), max: b.max.toArray() }; })(),
+        wheels: playerCar.wheelSpins.map((s) => { const b = new THREE.Box3().setFromObject(s); return { spinX: s.rotation.x, min: b.min.toArray(), max: b.max.toArray() }; }),
+        frontSteer: playerCar.frontWheels.map((f) => f.rotation.y),
+        signPlanes: (() => { const out: unknown[] = []; const m = new THREE.Matrix4(); const p = new THREE.Vector3(); scene.traverse((o) => { if (o instanceof THREE.InstancedMesh) { const gp = (o.geometry as THREE.PlaneGeometry).parameters; if (gp && gp.width >= 7 && gp.width <= 7.6 && gp.height < 3) { for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m); p.setFromMatrixPosition(m); if (Math.abs(p.x) < 16 && p.z > -60 && p.z < 16) out.push({ w: gp.width, h: gp.height, pos: p.toArray().map((v) => Math.round(v * 100) / 100) }); } } } }); return out; })(),
+        nearBuildings: (() => { const out: unknown[] = []; const m = new THREE.Matrix4(); const p = new THREE.Vector3(); const q = new THREE.Quaternion(); const sc = new THREE.Vector3(); scene.traverse((o) => { if (o instanceof THREE.InstancedMesh && o.geometry.type === 'BoxGeometry') { for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m); m.decompose(p, q, sc); if (sc.y > 8 && p.x > 0 && p.x < 45 && p.z > -60 && p.z < 16) out.push({ pos: p.toArray().map((v) => Math.round(v * 10) / 10), scale: sc.toArray().map((v) => Math.round(v * 10) / 10) }); } } }); return out; })(),
         animBox: (() => { if (!playerAnim) return null; const b = new THREE.Box3().setFromObject(playerAnim.group); return { min: b.min.toArray(), max: b.max.toArray(), scale: playerAnim.group.scale.toArray(), pos: playerAnim.group.position.toArray() }; })(),
         skinned: (() => { const out: unknown[] = []; playerAnim?.group.traverse((o) => { if (o instanceof THREE.SkinnedMesh) { o.computeBoundingBox(); out.push({ name: o.name, visible: o.visible, bones: o.skeleton.bones.length, skinBox: o.boundingBox ? { min: o.boundingBox.min.toArray(), max: o.boundingBox.max.toArray() } : null, rootBone: o.skeleton.bones[0]?.getWorldPosition(new THREE.Vector3()).toArray(), headBone: o.skeleton.bones.find((b) => /head/i.test(b.name))?.getWorldPosition(new THREE.Vector3()).toArray() }); } }); return out; })(),
       };

@@ -163,6 +163,13 @@ export function buildCity(): City {
         plots.push({ x: bx + 12, z: bz, w: 16, d: 30, h: 12 + rng() * 20 });
       }
       for (const p of plots) {
+        // 样板街走廊避让：城市楼体原会 protrude 到 x=8.55，吞掉样板招牌/橱窗/窗格；
+        // 与走廊相交的楼体把临街面退到 |x|=15.5（裙楼面 12.5，仍在样板面板 11.85 之后）
+        if (p.z + p.d / 2 > -92 && p.z - p.d / 2 < 16) {
+          if (p.x > 0 && p.x - p.w / 2 < 15.5) { const far = p.x + p.w / 2; p.w = far - 15.5; p.x = 15.5 + p.w / 2; }
+          else if (p.x < 0 && p.x + p.w / 2 > -15.5) { const far = p.x - p.w / 2; p.w = -15.5 - far; p.x = -15.5 - p.w / 2; }
+          if (p.w < 6) continue;
+        }
         const variant = Math.floor(rng() * 3);
         const podium = p.h > 30 && p.w >= 22 && p.d >= 22 && rng() < 0.5;
         const faceOut = podium ? 3 : 0;
@@ -214,16 +221,16 @@ export function buildCity(): City {
           const ry = [Math.PI, 0, -Math.PI / 2, Math.PI / 2][side];
           const fx = Math.sin(ry), fz = Math.cos(ry);
           const faceDist = (side < 2 ? p.d : p.w) / 2;
-          signSpots.push({ x: p.x + fx * (faceDist - 0.4), y: topY + 3.1, z: p.z + fz * (faceDist - 0.4), ry, s: 1.7 });
+          signSpots.push({ x: p.x + fx * (faceDist + 0.35), y: topY + 2.6, z: p.z + fz * (faceDist + 0.35), ry, s: 1.45 }); // 立面外侧，不穿退台/女儿墙
         }
         // 朝向最近道路的底层招牌位
         if (rng() < 0.75) {
           const side = Math.floor(rng() * 4);
-          const y = 3.6 + rng() * 2.4;
-          if (side === 0) signSpots.push({ x: p.x, y, z: p.z - p.d / 2 - faceOut - 0.16, ry: Math.PI });
-          else if (side === 1) signSpots.push({ x: p.x, y, z: p.z + p.d / 2 + faceOut + 0.16, ry: 0 });
-          else if (side === 2) signSpots.push({ x: p.x - p.w / 2 - faceOut - 0.16, y, z: p.z, ry: -Math.PI / 2 });
-          else signSpots.push({ x: p.x + p.w / 2 + faceOut + 0.16, y, z: p.z, ry: Math.PI / 2 });
+          const y = 4.55; // 招牌底 3.4：高于雨棚顶 3.25/橱窗顶 3.0，不被雨棚穿面
+          if (side === 0) signSpots.push({ x: p.x, y, z: p.z - p.d / 2 - faceOut - 0.32, ry: Math.PI });
+          else if (side === 1) signSpots.push({ x: p.x, y, z: p.z + p.d / 2 + faceOut + 0.32, ry: 0 });
+          else if (side === 2) signSpots.push({ x: p.x - p.w / 2 - faceOut - 0.32, y, z: p.z, ry: -Math.PI / 2 });
+          else signSpots.push({ x: p.x + p.w / 2 + faceOut + 0.32, y, z: p.z, ry: Math.PI / 2 });
         }
       }
     }
@@ -310,6 +317,7 @@ export function buildCity(): City {
           [bx + i * 15, bz - 21.4], [bx + i * 15, bz + 21.4],
           [bx - 21.4, bz + i * 15], [bx + 21.4, bz + i * 15],
         ] as Array<[number, number]>) {
+          if (Math.abs(tx) < 12 && tz > -92 && tz < 16) continue; // 样板街走廊已有行道树，避免树冠盖招牌
           if (rng() < 0.65) continue;
           const s = 0.85 + rng() * 0.5;
           trunkMats.push(mat4(tx, 1.1 * s, tz, 0, s, s, s));
@@ -376,15 +384,18 @@ export function buildCity(): City {
   const streakMats: THREE.Matrix4[] = [];
   const streakColors: THREE.Color[] = [];
   const neonSpots: City['neonSpots'] = [];
-  for (const [sx, sz] of [[9.9, -9.9], [-9.9, -9.9], [-9.9, 9.9], [9.9, 9.9]] as Array<[number, number]>) {
-    signSpots.push({ x: sx, y: 4.7, z: sz, ry: Math.atan2(-sx, -sz) });
+  // 路口斜招牌内移+缩小：原 (±9.9,±9.9) 宽 7.4 端部伸到 12.5 穿进样板街立面/招牌；
+  // 现中心 (±8.6,±8.6) 缩 0.68，端部最大坐标 10.38 < 立面 11.25，信号灯杆在其后不穿面
+  for (const [sx, sz] of [[8.6, -8.6], [-8.6, -8.6], [-8.6, 8.6], [8.6, 8.6]] as Array<[number, number]>) {
+    signSpots.push({ x: sx, y: 4.7, z: sz, ry: Math.atan2(-sx, -sz), s: 0.68 });
   }
   signSpots.forEach((s, i) => {
     const k = i % signDefs.length;
-    // 正反两面各一张面片：背面看文字不镜像
+    // 正反两面各一张面片：背面看文字不镜像；沿法线错开 0.04 防共面闪烁
     const sc = s.s ?? 1;
-    signBuckets[k].push(mat4(s.x, s.y, s.z, s.ry, sc, sc, sc));
-    signBuckets[k].push(mat4(s.x, s.y, s.z, s.ry + Math.PI, sc, sc, sc));
+    const nx = Math.sin(s.ry), nz = Math.cos(s.ry);
+    signBuckets[k].push(mat4(s.x + nx * 0.02, s.y, s.z + nz * 0.02, s.ry, sc, sc, sc));
+    signBuckets[k].push(mat4(s.x - nx * 0.02, s.y, s.z - nz * 0.02, s.ry + Math.PI, sc, sc, sc));
     // 招牌前方地面上的彩色倒影条（湿地面/夜晚更明显）
     const fx = Math.sin(s.ry), fz = Math.cos(s.ry);
     streakMats.push(mat4(s.x + fx * 4.4, 0.045, s.z + fz * 4.4, s.ry, 1, 1, 1));
@@ -393,8 +404,8 @@ export function buildCity(): City {
       neonSpots.push({ pos: new THREE.Vector3(s.x + fx * 2.5, 3.4, s.z + fz * 2.5), color: new THREE.Color(signDefs[k].color).getHex() });
     }
   });
-  const signPoleMats = [[9.9, -9.9], [-9.9, -9.9], [-9.9, 9.9], [9.9, 9.9]].map(([x, z]) => mat4(x, 1.9, z, 0, 1, 1, 1));
-  for (const [x, z] of [[9.9, -9.9], [-9.9, -9.9], [-9.9, 9.9], [9.9, 9.9]]) props.push({ x, z, r: 0.26 });
+  const signPoleMats = [[8.6, -8.6], [-8.6, -8.6], [-8.6, 8.6], [8.6, 8.6]].map(([x, z]) => mat4(x, 2.0, z, 0, 1, 1.05, 1));
+  for (const [x, z] of [[8.6, -8.6], [-8.6, -8.6], [-8.6, 8.6], [8.6, 8.6]]) props.push({ x, z, r: 0.26 });
   group.add(instanced(new THREE.CylinderGeometry(0.09, 0.12, 3.8, 8),
     new THREE.MeshStandardMaterial({ color: 0x2c313a, roughness: 0.45, metalness: 0.7 }), signPoleMats));
   signDefs.forEach((d, k) => {
@@ -424,7 +435,7 @@ export function buildCity(): City {
   });
   shopMatRef.current = shopMat;
   const shopMats = signSpots
-    .filter((sp) => sp.y < 10 && (Math.abs(Math.abs(sp.x) - 9.9) > 0.01 || Math.abs(Math.abs(sp.z) - 9.9) > 0.01))
+    .filter((sp) => sp.y < 10 && (Math.abs(Math.abs(sp.x) - 8.6) > 0.01 || Math.abs(Math.abs(sp.z) - 8.6) > 0.01))
     .map((sp) => {
       const fx = Math.sin(sp.ry), fz = Math.cos(sp.ry);
       return mat4(sp.x - fx * 0.06, 1.55, sp.z - fz * 0.06, sp.ry, 1, 1, 1);
@@ -434,7 +445,7 @@ export function buildCity(): City {
   group.add(shops);
   // 店面雨棚
   const canopyMats = signSpots
-    .filter((sp) => sp.y < 10 && (Math.abs(Math.abs(sp.x) - 9.9) > 0.01 || Math.abs(Math.abs(sp.z) - 9.9) > 0.01))
+    .filter((sp) => sp.y < 10 && (Math.abs(Math.abs(sp.x) - 8.6) > 0.01 || Math.abs(Math.abs(sp.z) - 8.6) > 0.01))
     .map((sp) => {
       const fx = Math.sin(sp.ry), fz = Math.cos(sp.ry);
       return mat4(sp.x + fx * 0.75, 3.18, sp.z + fz * 0.75, sp.ry, 1, 1, 1);
