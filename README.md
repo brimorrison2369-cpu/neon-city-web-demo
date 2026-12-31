@@ -103,3 +103,5 @@ ArrayBuffer/Blob URL，不走网络请求）。`public/assets/` 二进制仅本�
 | Three.js / Vite / TypeScript | npm 依赖 | MIT |
 | puppeteer-core（仅冒烟/审计测试） | npm devDependency | Apache-2.0 |
 | @gltf-transform/* + meshoptimizer（离线减面管线 scripts/optimize-assets.mjs） | npm devDependency | MIT |
+
+<!-- manual test deploy trigger 2026-12-31 -->
