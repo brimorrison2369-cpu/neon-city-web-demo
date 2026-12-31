@@ -6,6 +6,7 @@ import { animatePerson, makeCar, makePerson, sharedHeadlightMat, sharedTaillight
 import { seededRng } from './textures';
 import { AnimatedCharacter, buildSampleStreet, loadAssets, makeRealCar, type SampleStreet } from './sample';
 import { textureUrl } from './assets-data';
+import { Action, Condition, Selector, Sequence, describeTree, type BtNode } from './ai';
 
 const $ = (id: string) => document.getElementById(id)!;
 const bootStatus = $('boot-status');
@@ -16,8 +17,13 @@ function boot(msg: string, pct: number): void {
   bootFill.style.width = `${pct}%`;
 }
 
-interface Npc { person: Person; waypoints: THREE.Vector3[]; wp: number; speed: number; pos: THREE.Vector3 }
-interface Traffic { car: Car; axis: 'x' | 'z'; lane: number; dir: 1 | -1; cruise: number }
+interface Waypoint { pos: THREE.Vector3; crossNs?: boolean } // crossNs: 到下一路点要横穿南北向道路（等东西向绿灯）
+interface Npc {
+  person: Person; waypoints: Waypoint[]; wp: number; speed: number; pos: THREE.Vector3;
+  state: string; stateT: number; idleT: number; reactCd: number; bubbleCd: number;
+  heading: number; vel: THREE.Vector3; speedF: number; lineIdx: number; tickSkip: number;
+}
+interface Traffic { car: Car; axis: 'x' | 'z'; lane: number; dir: 1 | -1; cruise: number; state: string; desired: number }
 
 declare global {
   interface Window { __NEON__?: Record<string, unknown> }
@@ -135,7 +141,7 @@ async function init(): Promise<void> {
   // ---------- 人物 / 汽车 / NPC / 交通 ----------
   boot('正在放置人物与车辆…', 66);
   const rng = seededRng(9911);
-  const player: Person = makePerson(0x2563eb, 0x1f2937, 3, true);
+  const player: Person = makePerson(0x2f7df6, 0x334155, 3, true);
   const playerPos = new THREE.Vector3(9.0, 0.2, -26);
   player.group.position.copy(playerPos);
   player.group.rotation.y = 0; // 出生面朝样板街北端（+Z）
@@ -176,32 +182,53 @@ async function init(): Promise<void> {
     car.group.rotation.y = car.heading;
     car.speed = 8 + rng() * 5;
     scene.add(car.group);
-    traffic.push({ car, axis, lane, dir, cruise: car.speed });
+    traffic.push({ car, axis, lane, dir, cruise: car.speed, state: 'cruise', desired: car.speed });
   }
 
   const npcs: Npc[] = [];
   const npcColors: Array<[number, number]> = [
-    [0xdc2626, 0x374151], [0xf59e0b, 0x1e3a8a], [0x059669, 0x111827], [0xec4899, 0x4c1d95],
-    [0x0ea5e9, 0x78350f], [0xf8fafc, 0x0f172a], [0x84cc16, 0x3f3f46],
+    [0xe63946, 0x374151], [0xf4a261, 0x1e3a8a], [0x2a9d8f, 0x1f2937], [0xef6fb0, 0x4c1d95],
+    [0x38bdf8, 0x78350f], [0xf8fafc, 0x0f172a], [0xa3e635, 0x3f3f46], [0xfacc15, 0x7c2d12],
   ];
   const blockCenters = [-150, -90, -30, 30, 90, 150];
-  for (let i = 0; i < 12; i++) {
+  const makeNpc = (i: number, waypoints: Waypoint[], wp: number, pos: THREE.Vector3): void => {
     const [shirt, pants] = npcColors[i % npcColors.length];
     const person = makePerson(shirt, pants, i + 11);
-    const bx = i < 4 ? 30 : blockCenters[Math.floor(rng() * 6)];
-    const bz = i < 4 ? 30 : blockCenters[Math.floor(rng() * 6)];
-    const r = 20.2;
-    const corners = [
-      new THREE.Vector3(bx - r, 0.18, bz - r), new THREE.Vector3(bx + r, 0.18, bz - r),
-      new THREE.Vector3(bx + r, 0.18, bz + r), new THREE.Vector3(bx - r, 0.18, bz + r),
-    ];
-    if (rng() < 0.5) corners.reverse();
-    const wp = Math.floor(rng() * 4);
-    const pos = corners[wp].clone().lerp(corners[(wp + 1) % 4], rng());
     person.group.position.copy(pos);
     person.group.scale.setScalar(0.93 + rng() * 0.13); // NPC 身高差异
     scene.add(person.group);
-    npcs.push({ person, waypoints: corners, wp: (wp + 1) % 4, speed: 1.15 + rng() * 0.65, pos });
+    npcs.push({
+      person, waypoints, wp, speed: 1.15 + rng() * 0.65, pos,
+      state: 'patrol', stateT: 0, idleT: 0, reactCd: 0, bubbleCd: rng() * 4,
+      heading: 0, vel: new THREE.Vector3(), speedF: 0, lineIdx: i, tickSkip: 0,
+    });
+  };
+  // 样板街行人（6 人）：沿两侧人行道巡逻，在斑马线横穿大道（行为树等灯过街）
+  for (let i = 0; i < 6; i++) {
+    const route: Waypoint[] = [
+      { pos: new THREE.Vector3(9.7, 0.2, -69.6) },
+      { pos: new THREE.Vector3(9.7, 0.2, -9.6), crossNs: true },
+      { pos: new THREE.Vector3(-9.7, 0.2, -9.6) },
+      { pos: new THREE.Vector3(-9.7, 0.2, -69.6), crossNs: true },
+    ];
+    if (i % 2 === 1) route.reverse();
+    const wp = i % 4;
+    const pos = route[wp].pos.clone().lerp(route[(wp + 1) % 4].pos, 0.15 + rng() * 0.7);
+    makeNpc(i, route, (wp + 1) % 4, pos);
+  }
+  // 街区行人（12 人）：绕街区人行道巡逻
+  for (let i = 0; i < 12; i++) {
+    const bx = i < 4 ? 30 : blockCenters[Math.floor(rng() * 6)];
+    const bz = i < 4 ? 30 : blockCenters[Math.floor(rng() * 6)];
+    const r = 20.2;
+    const corners: Waypoint[] = [
+      { pos: new THREE.Vector3(bx - r, 0.18, bz - r) }, { pos: new THREE.Vector3(bx + r, 0.18, bz - r) },
+      { pos: new THREE.Vector3(bx + r, 0.18, bz + r) }, { pos: new THREE.Vector3(bx - r, 0.18, bz + r) },
+    ];
+    if (rng() < 0.5) corners.reverse();
+    const wp = Math.floor(rng() * 4);
+    const pos = corners[wp].pos.clone().lerp(corners[(wp + 1) % 4].pos, rng());
+    makeNpc(i + 6, corners, (wp + 1) % 4, pos);
   }
 
   // ---------- 样板街区 + GLB 素材（CC0，失败回退程序化） ----------
@@ -215,23 +242,23 @@ async function init(): Promise<void> {
     leafTex.repeat.set(3, 2);
     leafTex.colorSpace = THREE.SRGBColorSpace;
     city.crownMat.map = leafTex;
-    city.crownMat.color.set(0xc4d6b8);
+    city.crownMat.emissiveMap = leafTex; // 叶片透光：背光面也带绿色
+    city.crownMat.color.set(0xffffff); // 贴图×实例色已提亮，材质色不再压暗
     city.crownMat.needsUpdate = true;
   }
   let playerAnim: AnimatedCharacter | null = null;
   const npcAnims = new Map<number, AnimatedCharacter>();
   if (assets) {
     // 玩家：骨骼动画人物
-    playerAnim = new AnimatedCharacter(assets.character, 0x2456a6, 0x2b3442, true);
+    playerAnim = new AnimatedCharacter(assets.character, 0x2f7df6, 0x3b4a63, true);
     for (const child of [...player.group.children]) child.visible = false;
     player.group.add(playerAnim.group);
     // NPC：同骨骼不同配色（前 10 个，远处停更动画做 LOD）
     const npcPalette: Array<[number, number]> = [
-      [0x7f1d1d, 0x1f2937], [0x365314, 0x292524], [0x713f12, 0x1e3a8a], [0x581c87, 0x111827],
-      [0x0f766e, 0x3f3f46], [0x9a3412, 0x1c1917], [0x1e40af, 0x27272a], [0x831843, 0x1f2937],
-      [0x3f6212, 0x292524], [0x155e75, 0x111827],
+      [0xe63946, 0x334155], [0x65a30d, 0x44403c], [0xf59e0b, 0x2563eb], [0xa855f7, 0x1f2937],
+      [0x14b8a6, 0x3f3f46], [0xf97316, 0x292524], [0x3b82f6, 0x27272a], [0xec4899, 0x334155],
     ];
-    npcs.slice(0, 3).forEach((npc, i) => {
+    npcs.slice(0, 6).forEach((npc, i) => {
       const [main, joint] = npcPalette[i % npcPalette.length];
       const anim = new AnimatedCharacter(assets.character, main, joint);
       for (const child of [...npc.person.group.children]) child.visible = false;
@@ -675,6 +702,191 @@ async function init(): Promise<void> {
     mini.restore();
   }
 
+  // ---------- NPC 行为树（本地行为 AI，无大模型） ----------
+  // 信号灯状态与 updateEnvironment 同步：12 秒周期，南北绿 0-5 / 黄 5-6 / 东西绿 6-11 / 黄 11-12
+  const lightState = (axis: 'ns' | 'ew'): 'green' | 'yellow' | 'red' => {
+    const phase = elapsed % 12;
+    if (axis === 'ns') return phase < 5 ? 'green' : phase < 6 ? 'yellow' : 'red';
+    return phase >= 6 && phase < 11 ? 'green' : phase >= 11 ? 'yellow' : 'red';
+  };
+
+  // 头顶气泡池（HTML 投影，最多同时 3 个，不遮挡控件）
+  interface Bubble { el: HTMLDivElement; npc: Npc | null; until: number }
+  const bubbles: Bubble[] = [];
+  for (let i = 0; i < 3; i++) {
+    const el = document.createElement('div');
+    el.className = 'npc-bubble hidden';
+    $('app').appendChild(el);
+    bubbles.push({ el, npc: null, until: 0 });
+  }
+  function say(npc: Npc, text: string): void {
+    if (npc.bubbleCd > 0) return;
+    const b = bubbles.find((x) => !x.npc) ?? bubbles[0];
+    b.npc = npc;
+    b.until = elapsed + 2.4;
+    b.el.textContent = text;
+    b.el.classList.remove('hidden');
+    npc.bubbleCd = 7 + rng() * 5; // 防刷屏
+  }
+  const REACT_LINES = ['哇，车不错！', '你好呀！', '小心点！', '这条街真热闹', '借过借过～'];
+  const FLEE_LINES = ['小心点！', '哎哎哎！', '看路啊！'];
+
+  interface NpcCtx { npc: Npc; threat: Car | null; playerDist: number }
+  const carForward = (car: Car): THREE.Vector3 => new THREE.Vector3(-Math.sin(car.heading), 0, -Math.cos(car.heading));
+  function findThreat(npc: Npc): Car | null {
+    const cars: Car[] = traffic.map((t) => t.car);
+    if (mode === 'drive') cars.push(currentCar);
+    for (const car of cars) {
+      if (Math.abs(car.speed) < 5) continue;
+      const to = npc.pos.clone().sub(car.group.position); to.y = 0;
+      const dist = to.length();
+      if (dist > 12 || dist < 0.01) continue;
+      const fwd = carForward(car).multiplyScalar(Math.sign(car.speed));
+      const along = fwd.dot(to) ;
+      const lat = Math.abs(fwd.x * to.z - fwd.z * to.x);
+      if (along > 1 && along < 12 && lat < 2.3) return car; // 车正朝 NPC 开来
+    }
+    return null;
+  }
+  const atCrossing = (npc: Npc): boolean => {
+    const cur = npc.waypoints[(npc.wp + npc.waypoints.length - 1) % npc.waypoints.length];
+    return !!cur.crossNs && npc.pos.distanceTo(cur.pos) < 1.1;
+  };
+  // 行人行为树：躲车 > 过街等灯 > 避让 > 巡逻/闲逛 > 反应气泡
+  const npcTree: BtNode<NpcCtx> = new Selector('行人', [
+    new Sequence('躲车', [
+      new Condition('车辆快速接近', (c) => !!c.threat),
+      new Action('横向跑开', (c) => {
+        const car = c.threat!;
+        const fwd = carForward(car);
+        const side = new THREE.Vector3(fwd.z, 0, -fwd.x);
+        const rel = c.npc.pos.clone().sub(car.group.position);
+        if (side.dot(rel) < 0) side.negate();
+        c.npc.vel.copy(side).multiplyScalar(3.4);
+        c.npc.state = 'flee'; c.npc.speedF = 1.9;
+        say(c.npc, FLEE_LINES[c.npc.lineIdx % FLEE_LINES.length]);
+        return 'running';
+      }),
+    ]),
+    new Sequence('过街等灯', [
+      new Condition('在斑马线且南北向车流未停', (c) => atCrossing(c.npc) && lightState('ns') !== 'red'),
+      new Action('路边等待', (c) => {
+        c.npc.vel.set(0, 0, 0);
+        c.npc.state = 'wait-cross'; c.npc.speedF = 0;
+        c.npc.heading = Math.atan2(-Math.sign(c.npc.pos.x), 0); // 面朝马路
+        if (rng() < 0.01) say(c.npc, '等绿灯…');
+        return 'running';
+      }),
+    ]),
+    new Sequence('避让', [
+      new Condition('身边拥挤', (c) => c.playerDist < 1.5 || npcs.some((o) => o !== c.npc && o.pos.distanceTo(c.npc.pos) < 1.1)),
+      new Action('侧步让开', (c) => {
+        const away = c.npc.pos.clone().sub(playerPos); away.y = 0;
+        if (away.lengthSq() < 0.01) away.set(1, 0, 0);
+        away.normalize();
+        c.npc.vel.copy(away).multiplyScalar(1.7);
+        c.npc.state = 'avoid'; c.npc.speedF = 1.2;
+        return 'running';
+      }),
+    ]),
+    new Sequence('巡逻闲逛', [
+      new Condition('玩家不在近处', (c) => c.playerDist >= 2.4 || c.npc.reactCd > 0),
+      new Action('巡逻/停留', (c, dt) => {
+        const npc = c.npc;
+        if (npc.idleT > 0) { // 闲逛停留：站着东张西望
+          npc.idleT -= dt;
+          npc.vel.set(0, 0, 0);
+          npc.state = 'idle'; npc.speedF = 0;
+          npc.heading += Math.sin(elapsed * 0.7 + npc.lineIdx) * dt * 0.35;
+          return 'running';
+        }
+        const target = npc.waypoints[npc.wp].pos;
+        const to = target.clone().sub(npc.pos); to.y = 0;
+        const d = to.length();
+        if (d < 0.7) {
+          npc.wp = (npc.wp + 1) % npc.waypoints.length;
+          if (rng() < 0.22) npc.idleT = 1.5 + rng() * 2.5;
+          npc.vel.set(0, 0, 0); npc.speedF = 0; npc.state = 'patrol';
+          return 'running';
+        }
+        to.normalize();
+        npc.vel.copy(to).multiplyScalar(npc.speed);
+        npc.state = atCrossing(npc) ? 'crossing' : 'patrol';
+        npc.speedF = 0.95;
+        return 'running';
+      }),
+    ]),
+    new Sequence('反应气泡', [
+      new Condition('玩家靠近', (c) => c.playerDist < 2.4 && c.npc.reactCd <= 0),
+      new Action('停下打招呼', (c) => {
+        const npc = c.npc;
+        npc.vel.set(0, 0, 0);
+        npc.state = 'react'; npc.speedF = 0;
+        npc.heading = Math.atan2(playerPos.x - npc.pos.x, playerPos.z - npc.pos.z);
+        say(npc, REACT_LINES[npc.lineIdx++ % REACT_LINES.length]);
+        npc.reactCd = 9;
+        return 'running';
+      }),
+    ]),
+  ]);
+
+  interface TrafficCtx { t: Traffic; leaderGap: number; leaderSpeed: number; redDist: number; obstacleGap: number }
+  const trafficCtx = (t: Traffic): TrafficCtx => {
+    const p = t.car.group.position;
+    const alongOf = (x: number, z: number) => (t.axis === 'z' ? (z - p.z) * t.dir : (x - p.x) * t.dir);
+    const latOf = (x: number, z: number) => (t.axis === 'z' ? Math.abs(x - p.x) : Math.abs(z - p.z));
+    let leaderGap = Infinity, leaderSpeed = Infinity;
+    for (const o of traffic) {
+      if (o === t || o.axis !== t.axis || o.dir !== t.dir || Math.abs(o.lane - t.lane) > 1) continue;
+      const gap = alongOf(o.car.group.position.x, o.car.group.position.z);
+      if (gap > 0 && gap < leaderGap) { leaderGap = gap; leaderSpeed = o.car.speed; }
+    }
+    // 红灯：中央 3x3 路口，停车线在路口前 10.5m
+    let redDist = Infinity;
+    const light = lightState(t.axis === 'z' ? 'ns' : 'ew');
+    if (light !== 'green') {
+      for (const line of [-60, 0, 60]) {
+        const stopAlong = t.axis === 'z' ? (line - t.dir * 10.5 - p.z) * t.dir : (line - t.dir * 10.5 - p.x) * t.dir;
+        if (stopAlong > 0.3 && stopAlong < redDist) redDist = stopAlong;
+      }
+    }
+    // 障碍：玩家（步行/驾驶）或行人在车道前方
+    let obstacleGap = Infinity;
+    const obs: Array<{ x: number; z: number }> = [{ x: playerPos.x, z: playerPos.z }];
+    for (const n of npcs) if (n.pos.distanceTo(p) < 20) obs.push({ x: n.pos.x, z: n.pos.z });
+    for (const o of obs) {
+      const gap = alongOf(o.x, o.z);
+      if (gap > 0 && gap < obstacleGap && latOf(o.x, o.z) < 2.5) obstacleGap = gap;
+    }
+    return { t, leaderGap, leaderSpeed, redDist, obstacleGap };
+  };
+  const followDesired = (c: TrafficCtx): number =>
+    c.leaderGap === Infinity ? Infinity : Math.min(c.t.cruise, c.leaderSpeed * THREE.MathUtils.clamp((c.leaderGap - 6.5) / 7, 0, 1));
+  // 交通车行为树：红灯停 > 跟车 > 避让 > 巡航
+  const trafficTree: BtNode<TrafficCtx> = new Selector('交通车', [
+    new Sequence('红灯停', [
+      new Condition('前方红/黄灯', (c) => c.redDist < 20),
+      new Action('减速停到线前', (c) => {
+        c.t.desired = Math.min(c.t.cruise * THREE.MathUtils.clamp((c.redDist - 0.8) / 13, 0, 1), followDesired(c));
+        c.t.state = 'red-light';
+        return 'running';
+      }),
+    ]),
+    new Sequence('跟车', [
+      new Condition('前车接近', (c) => c.leaderGap < 16),
+      new Action('保持车距', (c) => { c.t.desired = followDesired(c); c.t.state = 'follow'; return 'running'; }),
+    ]),
+    new Sequence('避让', [
+      new Condition('前方有人/玩家车', (c) => c.obstacleGap < 14),
+      new Action('减速避让', (c) => {
+        c.t.desired = c.t.cruise * THREE.MathUtils.clamp((c.obstacleGap - 4.5) / 9, 0, 1);
+        c.t.state = 'avoid';
+        return 'running';
+      }),
+    ]),
+    new Action('巡航', (c) => { c.t.desired = c.t.cruise; c.t.state = 'cruise'; return 'running'; }),
+  ]);
+
   // ---------- 主循环 ----------
   const clock = new THREE.Clock();
   let elapsed = 0;
@@ -808,48 +1020,64 @@ async function init(): Promise<void> {
       if (c !== currentCar) c.group.visible = c.group.position.distanceTo(camera.position) < 90;
     }
 
-    // ---- NPC 行人 ----
+    // ---- NPC 行人（行为树） ----
     for (let npcIdx = 0; npcIdx < npcs.length; npcIdx++) {
       const npc = npcs[npcIdx];
       const distCam = npc.pos.distanceTo(camera.position);
-      npc.person.group.visible = distCam < 55; // LOD：远处 NPC 不渲染（每人 9 网格）
+      npc.person.group.visible = distCam < 55; // LOD：远处 NPC 不渲染
       if (distCam > 150) continue; // 距离裁剪更新
-      const target = npc.waypoints[npc.wp];
-      const to = tmpV.copy(target).sub(npc.pos);
-      to.y = 0;
-      const d = to.length();
-      if (d < 0.6) { npc.wp = (npc.wp + 1) % npc.waypoints.length; continue; }
-      to.normalize();
-      // 简单避让玩家/车辆
-      const avoidFrom = mode === 'drive' ? currentCar.group.position : playerPos;
-      const dAvoid = npc.pos.distanceTo(avoidFrom);
-      let speedF = 1;
-      if (dAvoid < 3.2) {
-        const away = npc.pos.clone().sub(avoidFrom).setY(0).normalize();
-        to.addScaledVector(away, (3.2 - dAvoid) * 0.9).normalize();
-        if (dAvoid < 1.4) speedF = 1.9; // 快步躲开
+      // 远处降频更新（行为树每 3 帧 tick 一次，dt 放大补偿），近处每帧
+      let stepDt = dt;
+      if (distCam > 70) {
+        npc.tickSkip++;
+        if (npc.tickSkip % 3 !== 0) continue;
+        stepDt = dt * 3;
       }
-      npc.pos.addScaledVector(to, npc.speed * speedF * dt);
+      npc.reactCd = Math.max(0, npc.reactCd - stepDt);
+      npc.bubbleCd = Math.max(0, npc.bubbleCd - stepDt);
+      npc.stateT += stepDt;
+      const ctx: NpcCtx = { npc, threat: findThreat(npc), playerDist: npc.pos.distanceTo(playerPos) };
+      npcTree.tick(ctx, stepDt);
+      npc.pos.addScaledVector(npc.vel, stepDt);
       resolveCollisions(npc.pos, 0.4, city.colliders); // NPC 不穿楼
       resolvePropCollisions(npc.pos, 0.4, city.props); // NPC 不穿树/路灯/垃圾桶等
+      for (const c of parked) pushOutOfCar(npc.pos, 0.38, c);
       npc.pos.y = groundY(npc.pos.x, npc.pos.z);
       npc.person.group.position.copy(npc.pos);
-      npc.person.group.rotation.y = Math.atan2(to.x, to.z);
+      if (npc.vel.lengthSq() > 0.01) {
+        const targetYaw = Math.atan2(npc.vel.x, npc.vel.z);
+        let dy = targetYaw - npc.heading;
+        while (dy > Math.PI) dy -= Math.PI * 2;
+        while (dy < -Math.PI) dy += Math.PI * 2;
+        npc.heading += dy * Math.min(1, stepDt * 8);
+      }
+      npc.person.group.rotation.y = npc.heading;
       const npcAnim = npcAnims.get(npcIdx);
-      if (npcAnim) { if (distCam < 70) npcAnim.update(dt, speedF * 0.95); } // LOD：远处停更骨骼动画
-      else if (distCam < 95) animatePerson(npc.person, dt, speedF);
+      if (npcAnim) { if (distCam < 70) npcAnim.update(stepDt, npc.speedF); } // LOD：远处停更骨骼动画
+      else if (distCam < 95) animatePerson(npc.person, stepDt, npc.speedF);
+    }
+    // 气泡投影到 NPC 头顶
+    for (const b of bubbles) {
+      if (!b.npc) continue;
+      if (elapsed > b.until) { b.npc = null; b.el.classList.add('hidden'); continue; }
+      const v = b.npc.pos.clone(); v.y += 2.15; v.project(camera);
+      if (v.z > 1 || v.x < -1.05 || v.x > 1.05 || v.y < -1.05 || v.y > 1.05) { b.el.classList.add('hidden'); continue; }
+      b.el.classList.remove('hidden');
+      b.el.style.left = `${(v.x * 0.5 + 0.5) * window.innerWidth}px`;
+      b.el.style.top = `${(-v.y * 0.5 + 0.5) * window.innerHeight}px`;
     }
 
-    // ---- 交通车 ----
+    // ---- 交通车（行为树：红灯停 > 跟车 > 避让 > 巡航） ----
     for (const t of traffic) {
       const p = t.car.group.position;
-      const ahead = mode === 'drive' ? currentCar.group.position : playerPos;
-      const alongDist = t.axis === 'z' ? (ahead.z - p.z) * t.dir : (ahead.x - p.x) * t.dir;
-      const latDist = t.axis === 'z' ? Math.abs(ahead.x - p.x) : Math.abs(ahead.z - p.z);
-      const blocked = alongDist > 0 && alongDist < 11 && latDist < 2.6;
-      t.car.speed += ((blocked ? 0 : t.cruise) - t.car.speed) * Math.min(1, dt * (blocked ? 2.4 : 0.7));
+      trafficTree.tick(trafficCtx(t), dt);
+      // 加速度受限地趋近目标速度（刹车比加速快）
+      const dv = t.desired - t.car.speed;
+      t.car.speed += THREE.MathUtils.clamp(dv, -9 * dt, 4.5 * dt);
+      if (t.car.speed < 0.02 && t.desired < 0.02) t.car.speed = 0;
       if (t.axis === 'z') p.z += t.dir * t.car.speed * dt;
       else p.x += t.dir * t.car.speed * dt;
+      p.y = groundY(p.x, p.z);
       if (Math.abs(t.axis === 'z' ? p.z : p.x) > 208) {
         if (t.axis === 'z') p.z = -208 * t.dir; else p.x = -208 * t.dir;
       }
@@ -974,6 +1202,41 @@ async function init(): Promise<void> {
     // 无头软件渲染帧率极低时，用固定步长推进逻辑做确定性测试（不渲染）
     simulate: (seconds: number) => { const n = Math.round(seconds * 60); for (let i = 0; i < n; i++) update(1 / 60); },
     teleport: (x: number, z: number) => { playerPos.set(x, groundY(x, z), z); player.group.position.copy(playerPos); },
+    // NPC 行为树验证钩子（状态/气泡/交通车/灯态 + 确定性摆场）
+    aiDebug: () => ({
+      lightNs: lightState('ns'), lightEw: lightState('ew'), phase: elapsed % 12,
+      npcs: npcs.map((n) => ({ state: n.state, x: +n.pos.x.toFixed(2), z: +n.pos.z.toFixed(2), speedF: n.speedF })),
+      traffic: traffic.map((t) => ({ state: t.state, axis: t.axis, dir: t.dir, speed: +t.car.speed.toFixed(2), desired: +t.desired.toFixed(2), x: +t.car.group.position.x.toFixed(1), z: +t.car.group.position.z.toFixed(1) })),
+      bubbles: bubbles.filter((b) => b.npc).map((b) => b.el.textContent),
+      npcTree: describeTree(npcTree), trafficTree: describeTree(trafficTree),
+    }),
+    stageFlee: () => { // 摆场：玩家车高速朝 NPC[0] 开去，验证躲车分支
+      const npc = npcs[0];
+      npc.pos.set(3.6, 0.06, -40); npc.person.group.position.copy(npc.pos); npc.bubbleCd = 0; npc.reactCd = 0;
+      currentCar = playerCar;
+      playerCar.group.position.set(3.6, 0.06, -54);
+      playerCar.heading = Math.PI; playerCar.group.rotation.y = Math.PI;
+      playerCar.speed = 15; playerCar.steer = 0;
+      mode = 'drive'; player.group.visible = false; setModeUI();
+      playerPos.copy(playerCar.group.position);
+    },
+    stageFollow: () => { // 摆场：两辆同车道交通车，前车慢、后车快，验证跟车分支
+      const [a, b] = traffic;
+      for (const [t, z, speed] of [[a, -95, 3], [b, -109, 11]] as Array<[Traffic, number, number]>) {
+        t.axis = 'z'; t.dir = 1; t.lane = 3.6; t.cruise = speed;
+        t.car.group.position.set(3.6, 0.06, z);
+        t.car.heading = Math.PI; t.car.group.rotation.y = Math.PI;
+        t.car.speed = speed;
+      }
+      a.cruise = 3;
+    },
+    stageReact: () => { // 摆场：玩家站到 NPC[1] 面前，验证反应气泡
+      const npc = npcs[1];
+      npc.pos.set(9.7, 0.2, -30); npc.person.group.position.copy(npc.pos);
+      npc.bubbleCd = 0; npc.reactCd = 0; npc.idleT = 0;
+      if (mode === 'drive') { mode = 'foot'; player.group.visible = true; setModeUI(); }
+      playerPos.set(9.7, 0.2, -28.2); player.group.position.copy(playerPos);
+    },
     audit: () => {
       let meshes = 0, skinned = 0, visibleMeshes = 0, instanced = 0;
       scene.traverse((o) => {

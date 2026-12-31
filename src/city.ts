@@ -1,6 +1,6 @@
 // NEON CITY 城市生成：道路网格 + InstancedMesh 楼宇/路灯/树/招牌，控制 Draw Calls。
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { facadeTextures, glowTexture, groundTexture, roadTexture, seededRng, sidewalkTexture, signTexture, storefrontTexture, zebraTexture, grassTexture, podiumTexture } from './textures';
 
 export const ROAD_LINES = [-180, -120, -60, 0, 60, 120, 180];
@@ -323,7 +323,8 @@ export function buildCity(): City {
           trunkMats.push(mat4(tx, 1.1 * s, tz, 0, s, s, s));
           props.push({ x: tx, z: tz, r: 0.34 * s });
           crownMats.push(mat4(tx, (2.2 + 1.15) * s, tz, rng() * 3, s, s * (0.9 + rng() * 0.35), s));
-          crownColors.push(new THREE.Color().setHSL(0.29 + rng() * 0.06, 0.34, 0.3 + rng() * 0.12));
+          // 实例色与叶片贴图相乘：此前 L=0.3~0.42 再乘暗色贴图=黑团；提亮到 L=0.62~0.78
+          crownColors.push(new THREE.Color().setHSL(0.27 + rng() * 0.07, 0.32, 0.62 + rng() * 0.16));
         }
       }
     }
@@ -347,23 +348,26 @@ export function buildCity(): City {
   const crownGeo = (() => {
     const rngC = seededRng(31337);
     const parts: THREE.BufferGeometry[] = [];
-    const blobs: Array<[number, number, number, number]> = [[0, 0.25, 0, 1.42], [0.75, -0.35, 0.4, 0.95], [-0.7, -0.3, -0.45, 0.9]];
+    const blobs: Array<[number, number, number, number]> = [[0, 0.25, 0, 1.45], [0.72, -0.32, 0.42, 0.98]]; // 两团 detail1 控制三角面
     for (const [ox, oy, oz, r] of blobs) {
-      const base = new THREE.IcosahedronGeometry(r, 0);
-      const g = base.index ? base.toNonIndexed() : base;
+      // detail=1 + 索引几何扰动后算法线：平滑法线告别黑色尖刺/伞状切面
+      const g = mergeVertices(new THREE.IcosahedronGeometry(r, 1)); // 焊接重复顶点后算法线=平滑
       const pos = g.attributes.position as THREE.BufferAttribute;
       const v = new THREE.Vector3();
+      const seen = new Map<string, number>();
       for (let i = 0; i < pos.count; i++) {
         v.fromBufferAttribute(pos, i);
-        const n = 1 + (rngC() - 0.5) * 0.34;
+        const key = `${v.x.toFixed(3)},${v.y.toFixed(3)},${v.z.toFixed(3)}`;
+        if (!seen.has(key)) seen.set(key, 1 + (rngC() - 0.5) * 0.3);
+        const n = seen.get(key)!;
         pos.setXYZ(i, v.x * n + ox, v.y * n * 0.88 + oy, v.z * n + oz);
       }
       g.computeVertexNormals();
-      parts.push(g);
+      parts.push(g.index ? g.toNonIndexed() : g);
     }
     return mergeGeometries(parts)!;
   })();
-  const crownMat = new THREE.MeshStandardMaterial({ color: 0xb9cfae, roughness: 0.96, flatShading: false });
+  const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, flatShading: false, emissive: 0x3a5c22, emissiveIntensity: 1.15 }); // 微自发光模拟叶片透光，背光面不死黑
   const crowns = instanced(crownGeo, crownMat, crownMats, false);
   crownColors.forEach((c, i) => crowns.setColorAt(i, c));
   if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
@@ -622,15 +626,14 @@ export function buildCity(): City {
       const sc = 0.55 + rng() * 0.55;
       bushMats.push(mat4(bx2, 0.42 * sc + 0.14, bz2, rng() * 3, sc, sc * 0.78, sc));
       props.push({ x: bx2, z: bz2, r: 0.55 * sc });
-      bushColors.push(new THREE.Color().setHSL(0.3 + rng() * 0.05, 0.38, 0.28 + rng() * 0.1));
+      bushColors.push(new THREE.Color().setHSL(0.29 + rng() * 0.05, 0.36, 0.5 + rng() * 0.14));
     }
     if (rng() < 0.75) {
       grassMats.push(mat4(bx + (rng() - 0.5) * 22, 0.2, bz + (rng() - 0.5) * 22, rng() * 3, 1, 1, 1));
     }
   }
   const bushGeo = (() => {
-    const base = new THREE.IcosahedronGeometry(0.85, 0);
-    const g = base.index ? base.toNonIndexed() : base;
+    const g = mergeVertices(new THREE.IcosahedronGeometry(0.85, 0)); // 焊接+平滑法线，detail0 省三角面
     const pos = g.attributes.position as THREE.BufferAttribute;
     const rngB = seededRng(2468);
     const v = new THREE.Vector3();
@@ -640,10 +643,10 @@ export function buildCity(): City {
       pos.setXYZ(i, v.x * n, Math.max(v.y * n, -0.55), v.z * n);
     }
     g.computeVertexNormals();
-    return g;
+    return g.index ? g.toNonIndexed() : g;
   })();
   const bushes = instanced(bushGeo,
-    new THREE.MeshStandardMaterial({ color: 0xb9cfae, roughness: 0.97, flatShading: false }), bushMats, true);
+    new THREE.MeshStandardMaterial({ color: 0xdceccf, roughness: 0.97, flatShading: false, emissive: 0x2e4d1a, emissiveIntensity: 0.9 }), bushMats, true);
   bushColors.forEach((c, i) => bushes.setColorAt(i, c));
   if (bushes.instanceColor) bushes.instanceColor.needsUpdate = true;
   group.add(bushes);

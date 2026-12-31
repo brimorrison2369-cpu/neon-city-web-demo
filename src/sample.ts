@@ -65,7 +65,7 @@ export interface SampleStreet {
   roadMat: THREE.MeshStandardMaterial;
 }
 
-export interface PropPlacement { targetH: number; x: number; y: number; z: number; ry: number }
+export interface PropPlacement { targetH: number; x: number; y: number; z: number; ry: number; scaleXZ?: number }
 
 /**
  * 把同一 GLB 道具的多个摆放合并为 InstancedMesh（每个子网格一个实例化网格），
@@ -114,7 +114,7 @@ function addInstancedProp(group: THREE.Group, gltf: GLTF, placements: PropPlacem
       const place = new THREE.Matrix4().compose(
         new THREE.Vector3(p.x, p.y, p.z),
         new THREE.Quaternion().setFromEuler(new THREE.Euler(0, p.ry, 0)),
-        new THREE.Vector3(s, s, s),
+        new THREE.Vector3(s * (p.scaleXZ ?? 1), s, s * (p.scaleXZ ?? 1)),
       );
       const ground = new THREE.Matrix4().makeTranslation(0, -box.min.y, 0);
       const m = place.multiply(ground);
@@ -354,10 +354,35 @@ export function buildSampleStreet(city: City, assets: Assets | null): SampleStre
     addInstancedProp(group, assets.props.bench, benchP);
     // 样板行道树：Poly Haven 写实树减面 GLB（CC0），实例化沿街摆放
     if (assets.tree) {
+      // 叶卡材质提亮：原贴图偏暗+alphaTest 0.45 显得黑团/碎片；降 alphaTest 让冠更满，
+      // 颜色提亮 + 贴图自发光模拟透光，背光面不死黑。树干/枝条同步提亮。
+      assets.tree.scene.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of mats as THREE.MeshStandardMaterial[]) {
+          if (/leaf/i.test(m.name)) {
+            m.alphaTest = 0.3;
+            m.color.set(0xe6ffd9);
+            if (m.map) { m.emissiveMap = m.map; m.emissive.set(0xa8c97a); m.emissiveIntensity = 1.35; } // 叶贴图均值仅 RGB(87,98,26)，强透光补偿
+            m.roughness = 0.85;
+          } else {
+            m.color.set(0xd9c4a8);
+            m.roughness = 0.92;
+          }
+          m.needsUpdate = true;
+        }
+      });
       const treeP: PropPlacement[] = [];
       for (const side of [-1, 1]) {
         for (let z = -82; z <= -6; z += 28) {
-          treeP.push({ targetH: 6.4 + ((z * 7) % 3) * 0.35, x: side * 10.05, y: 0.2, z: z + (side > 0 ? 10 : 7), ry: z * 1.37 }); // 树在招牌之间，不正挡招牌中心
+          // 原树高 6.4~7.1m、冠半宽约 3.9m，x=±10.05 时冠伸到 13.9 穿进立面(11.25)，
+          // 且任意 ry 让倾斜树干倒向建筑。现：高 5.0m + 水平缩 0.72（冠半宽约 2.2m）、
+          // x=±9.0（冠缘约 11.2 不入立面）、ry 只取 0/π 让倾斜方向沿街道。
+          treeP.push({
+            targetH: 5.0 + ((z * 7) % 3) * 0.25, scaleXZ: 0.72,
+            x: side * 9.0, y: 0.2, z: z + (side > 0 ? 10 : 7),
+            ry: ((z / 28) % 2 === 0) ? 0 : Math.PI,
+          });
         }
       }
       for (const p of treeP) city.props.push({ x: p.x, z: p.z, r: 0.38 });
@@ -450,14 +475,23 @@ export class AnimatedCharacter {
         o.geometry = geo;
         const pos = geo.attributes.position;
         const cols = new Float32Array(pos.count * 3);
-        const skin = new THREE.Color(0xd9a077), hair = new THREE.Color(0x211a15);
-        const shirt = new THREE.Color(mainColor), pants = new THREE.Color(jointColor), shoes = new THREE.Color(0x17181c);
+        // 配色提亮：皮肤/头发不再暗沉，鞋改浅色运动鞋；上衣/裤子由调用方给明亮色
+        const skin = new THREE.Color(0xeab086), hair = new THREE.Color(0x2e2119);
+        const shirt = new THREE.Color(mainColor), pants = new THREE.Color(jointColor), shoes = new THREE.Color(0xe8e6df);
+        const eye = new THREE.Color(0x14100d), mouth = new THREE.Color(0x9c4a3c);
         for (let vi = 0; vi < pos.count; vi++) {
-          const vx = pos.getX(vi), vy = pos.getY(vi);
+          const vx = pos.getX(vi), vy = pos.getY(vi), vz = pos.getZ(vi);
           const t = (vy + 0.94) / 1.88; // 绑定姿势 y∈[-0.94,0.94]，归一化到身高比例
           let c: THREE.Color;
           if (t > 0.9) c = hair;
-          else if (t > 0.82) c = skin;
+          else if (t > 0.82) {
+            c = skin;
+            // 简单五官（顶点色）：脸朝 +Z，眼/眉/嘴只在正面窄带内上色，不贴假脸
+            const ax = Math.abs(vx);
+            if (vz > 0.055 && ax > 0.018 && ax < 0.062 && t > 0.862 && t < 0.878) c = eye; // 双眼
+            else if (vz > 0.05 && ax > 0.014 && ax < 0.068 && t >= 0.886 && t < 0.896) c = hair; // 眉毛
+            else if (vz > 0.06 && ax < 0.03 && t > 0.836 && t < 0.846) c = mouth; // 嘴
+          }
           else if (t > 0.5) c = Math.abs(vx) > 0.38 && t < 0.62 ? skin : shirt;
           else if (t > 0.06) c = pants;
           else c = shoes;
@@ -468,7 +502,7 @@ export class AnimatedCharacter {
           const c = (m as THREE.MeshStandardMaterial).clone();
           c.color.set(0xffffff);
           c.vertexColors = true;
-          c.roughness = 0.78;
+          c.roughness = 0.68;
           return c;
         });
         // 单材质必须赋单个 Material：赋数组而几何无 groups 时 three.js 不绘制（人物隐形根因）

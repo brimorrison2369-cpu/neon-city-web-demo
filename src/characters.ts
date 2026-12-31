@@ -54,14 +54,14 @@ export interface Person {
   phase: number;
 }
 
-const SKIN = [0xe8b48f, 0xc98a5e, 0x8a5a3b, 0xf2c9a4];
+const SKIN = [0xf0bc92, 0xd69a6b, 0xa06a42, 0xf6d2ac];
 const HAIR = [0x1c1a18, 0x3a2a1a, 0x111111, 0x5a4632, 0x2b2b33];
 
 function limb(color: number, len: number, r: number, endColor?: number, shoe = false): THREE.Group {
   const pivot = new THREE.Group();
   const parts = [colored(new THREE.CapsuleGeometry(r, len, 3, 8), color, 0, -(len / 2 + r * 0.4))];
   if (endColor !== undefined) parts.push(colored(new THREE.SphereGeometry(r * 0.92, 10, 8), endColor, 0, -(len + r * 1.15)));
-  if (shoe) parts.push(colored(new THREE.BoxGeometry(0.11, 0.07, 0.27), 0x1c1e24, 0, -(len + r * 1.55), 0.055));
+  if (shoe) parts.push(colored(new THREE.BoxGeometry(0.11, 0.07, 0.27), 0xe8e6df, 0, -(len + r * 1.55), 0.055)); // 浅色运动鞋
   const m = new THREE.Mesh(mergeGeometries(parts)!, vertexMat); // 单网格/肢体，压 Draw Calls
   pivot.add(m);
   return pivot;
@@ -79,6 +79,13 @@ export function makePerson(shirt: number, pants: number, seed: number, castShado
     colored(new THREE.SphereGeometry(0.145, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.52), hair, 0, 1.705, -0.008),
     colored(new THREE.CylinderGeometry(0.19, 0.205, 0.1, 12), pants, 0, 0.9, 0, 0, 1.14, 1, 0.78), // 裤腰
     colored(new THREE.BoxGeometry(0.045, 0.46, 0.02), 0x111827, 0, 1.16, 0.152), // 拉链
+    // 简单五官（小几何合并进躯干网格，不加 Draw Call）：双眼/眉毛/嘴，脸朝 +Z
+    colored(new THREE.SphereGeometry(0.016, 8, 6), 0x14100d, -0.048, 1.7, 0.128),
+    colored(new THREE.SphereGeometry(0.016, 8, 6), 0x14100d, 0.048, 1.7, 0.128),
+    colored(new THREE.BoxGeometry(0.045, 0.01, 0.012), hair, -0.048, 1.74, 0.128, 0, 1, 1, 1, 0, 0.12),
+    colored(new THREE.BoxGeometry(0.045, 0.01, 0.012), hair, 0.048, 1.74, 0.128, 0, 1, 1, 1, 0, -0.12),
+    colored(new THREE.BoxGeometry(0.04, 0.011, 0.012), 0x9c4a3c, 0, 1.615, 0.132),
+    colored(new THREE.SphereGeometry(0.02, 8, 6), skin, 0, 1.66, 0.14), // 鼻尖
   ];
   if (seed % 3 === 0) { // 棒球帽
     parts.push(colored(new THREE.CylinderGeometry(0.148, 0.152, 0.07, 14), pants, 0, 1.76, 0));

@@ -103,3 +103,10 @@ button { user-select: none; -webkit-user-select: none; touch-action: none; font-
   #app.driving #btn-action { right: calc(102px + env(safe-area-inset-right)); bottom: calc(116px + env(safe-area-inset-bottom)); width: 54px; height: 54px; font-size: 14px; }
   #speedo #speed { font-size: 29px; }
 }
+
+/* NPC 头顶气泡（行为树反应/躲车台词） */
+.npc-bubble { position: absolute; z-index: 9; transform: translate(-50%, -100%); pointer-events: none;
+  background: rgba(255,255,255,.94); color: #1e293b; font-size: 13px; font-weight: 700;
+  padding: 5px 10px; border-radius: 12px; white-space: nowrap; box-shadow: 0 3px 12px rgba(0,0,0,.35); }
+.npc-bubble::after { content: ''; position: absolute; left: 50%; bottom: -5px; transform: translateX(-50%);
+  border: 6px solid transparent; border-top-color: rgba(255,255,255,.94); border-bottom: 0; }
