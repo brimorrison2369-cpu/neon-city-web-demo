@@ -237,6 +237,13 @@ export function makeCar(color: number, sporty = false, ownTaillight = false): Ca
 }
 
 export function spinWheels(car: Car, dt: number): void {
-  for (const s of car.wheelSpins) s.rotation.x += (car.speed * dt) / 0.34;
-  for (const fw of car.frontWheels) fw.rotation.y = -car.steer * 0.42;
+  // 车头朝 -Z：前进时轮顶向 -Z 转，绕 +X 轴为负角（此前符号反了，轮子倒着滚）
+  for (const s of car.wheelSpins) s.rotation.x -= (car.speed * dt) / 0.35;
+  // 转向：steer>0 向右打，前轮朝 +X 偏（绕 Y 负角）；阿克曼几何内侧轮转角更大
+  // frontWheels 顺序为 [左, 右]
+  const base = -car.steer * 0.46;
+  car.frontWheels.forEach((fw, i) => {
+    const inner = (car.steer > 0 && i === 1) || (car.steer < 0 && i === 0);
+    fw.rotation.y = base * (inner ? 1.14 : 0.88);
+  });
 }

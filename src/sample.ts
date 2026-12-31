@@ -145,14 +145,14 @@ export function buildSampleStreet(city: City, assets: Assets | null): SampleStre
   group.add(road);
 
   // 车道线（真实比例：虚线 3m/间隔 4.5m）
-  const lineMat = new THREE.MeshStandardMaterial({ color: 0xe8edf3, roughness: 0.7 });
-  const yellowMat = new THREE.MeshStandardMaterial({ color: 0xf2c230, roughness: 0.7 });
+  const lineMat = new THREE.MeshStandardMaterial({ color: 0xe8edf3, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const yellowMat = new THREE.MeshStandardMaterial({ color: 0xf2c230, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   const dashGeo = new THREE.PlaneGeometry(0.16, 3); dashGeo.rotateX(-Math.PI / 2);
   const dashMats: THREE.Matrix4[] = [];
   const dummy = new THREE.Object3D();
   for (let z = Z0 + 3; z < Z1 - 2; z += 7.5) {
     for (const x of [-3.7, 3.7]) {
-      dummy.position.set(x, 0.075, z); dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1);
+      dummy.position.set(x, 0.09, z); dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1);
       dummy.updateMatrix(); dashMats.push(dummy.matrix.clone());
     }
   }
@@ -162,12 +162,12 @@ export function buildSampleStreet(city: City, assets: Assets | null): SampleStre
   group.add(dashes);
   for (const x of [-0.22, 0.22]) { // 双黄线
     const l = new THREE.Mesh(new THREE.PlaneGeometry(0.15, LEN), yellowMat);
-    l.rotation.x = -Math.PI / 2; l.position.set(x, 0.075, ZC); l.receiveShadow = true;
+    l.rotation.x = -Math.PI / 2; l.position.set(x, 0.09, ZC); l.receiveShadow = true;
     group.add(l);
   }
   for (const x of [-7.55, 7.55]) { // 路缘边线
     const l = new THREE.Mesh(new THREE.PlaneGeometry(0.18, LEN), lineMat);
-    l.rotation.x = -Math.PI / 2; l.position.set(x, 0.075, ZC); l.receiveShadow = true;
+    l.rotation.x = -Math.PI / 2; l.position.set(x, 0.09, ZC); l.receiveShadow = true;
     group.add(l);
   }
 
@@ -337,6 +337,16 @@ export function buildSampleStreet(city: City, assets: Assets | null): SampleStre
       planterP.push({ targetH: 0.62, x: side * 9.4, y: 0.2, z: side > 0 ? -32 : -18, ry: side > 0 ? Math.PI / 2 : -Math.PI / 2 });
       benchP.push({ targetH: 0.95, x: side * 9.9, y: 0.2, z: side > 0 ? -10 : -48, ry: side > 0 ? -Math.PI / 2 : Math.PI / 2 });
     }
+    // 道具碰撞：人物/汽车/NPC 不穿路灯/消防栓/垃圾桶/花箱/长椅/行道树
+    for (const p of lampP) city.props.push({ x: p.x, z: p.z, r: 0.26 });
+    for (const p of hydrantP) city.props.push({ x: p.x, z: p.z, r: 0.34 });
+    for (const p of trashP) city.props.push({ x: p.x, z: p.z, r: 0.4 });
+    for (const p of planterP) { // 花箱长边沿街（Z），两圆近似
+      city.props.push({ x: p.x, z: p.z - 0.55, r: 0.42 }, { x: p.x, z: p.z + 0.55, r: 0.42 });
+    }
+    for (const p of benchP) { // 长椅长边沿街（Z），两圆近似
+      city.props.push({ x: p.x, z: p.z - 0.65, r: 0.45 }, { x: p.x, z: p.z + 0.65, r: 0.45 });
+    }
     addInstancedProp(group, assets.props.lamp, lampP);
     addInstancedProp(group, assets.props.hydrant, hydrantP);
     addInstancedProp(group, assets.props.trash, trashP);
@@ -350,6 +360,7 @@ export function buildSampleStreet(city: City, assets: Assets | null): SampleStre
           treeP.push({ targetH: 6.4 + ((z * 7) % 3) * 0.35, x: side * 10.05, y: 0.2, z: z + (side > 0 ? 3 : 0), ry: z * 1.37 });
         }
       }
+      for (const p of treeP) city.props.push({ x: p.x, z: p.z, r: 0.38 });
       addInstancedProp(group, assets.tree, treeP);
     }
   }
@@ -607,8 +618,17 @@ export function makeRealCar(gltf: GLTF, tint?: number, castShadow = true, simple
     wheel.getWorldPosition(wp);
     const steerPivot = new THREE.Group();
     steerPivot.position.copy(wrap.worldToLocal(wp.clone()));
+    // 车轴对齐：取车轮本地 X 轴（轮轴）在车身空间的朝向，反向 yaw 抵消烘焙转向角
+    const wheelQuat = new THREE.Quaternion();
+    wheel.getWorldQuaternion(wheelQuat);
+    const axle = new THREE.Vector3(1, 0, 0).applyQuaternion(wheelQuat);
+    // 左右轮轮轴分别指向 ±X，按符号求抵消烘焙转向角所需的 yaw
+    const alignYaw = Math.atan2(axle.z * Math.sign(axle.x || 1), Math.abs(axle.x));
+    const alignPivot = new THREE.Group();
+    alignPivot.rotation.y = alignYaw;
     const spinPivot = new THREE.Group();
-    steerPivot.add(spinPivot);
+    steerPivot.add(alignPivot);
+    alignPivot.add(spinPivot);
     wrap.add(steerPivot);
     wrap.updateMatrixWorld(true);
     spinPivot.attach(wheel);

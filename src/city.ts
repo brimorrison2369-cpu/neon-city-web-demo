@@ -8,6 +8,8 @@ export const ROAD_W = 16;
 export const WORLD_R = 196; // 可活动半径（方形边界）
 
 export interface Aabb { minX: number; maxX: number; minZ: number; maxZ: number }
+/** 道具圆形碰撞体（树干/路灯/消防栓/长椅等），人物/汽车/NPC 共用推出。 */
+export interface CircleCollider { x: number; z: number; r: number }
 
 export interface City {
   shopMat: THREE.MeshStandardMaterial;
@@ -16,6 +18,7 @@ export interface City {
   crownMat: THREE.MeshStandardMaterial;
   group: THREE.Group;
   colliders: Aabb[];
+  props: CircleCollider[];
   facadeMats: THREE.MeshStandardMaterial[];
   signMats: THREE.MeshStandardMaterial[];
   lampHeadMat: THREE.MeshStandardMaterial;
@@ -74,6 +77,7 @@ export function buildCity(): City {
   const rng = seededRng(20261231);
   const group = new THREE.Group();
   const colliders: Aabb[] = [];
+  const props: CircleCollider[] = [];
 
   // ---------- 地面 ----------
   const groundTex = groundTexture(); groundTex.repeat.set(64, 64);
@@ -85,9 +89,9 @@ export function buildCity(): City {
 
   // ---------- 道路（InstancedMesh 长条，一次绘制全部 14 条） ----------
   const roadTex = roadTexture(); roadTex.repeat.set(1, 26);
-  const roadMat = new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.62, metalness: 0.08, envMapIntensity: 0.7 });
+  const roadMat = new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.62, metalness: 0.08, envMapIntensity: 0.7, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
   const roadMats: THREE.Matrix4[] = [];
-  for (const x of ROAD_LINES) roadMats.push(mat4(x, 0.02, 0, 0, 1, 1, 1));
+  for (const x of ROAD_LINES) roadMats.push(mat4(x, 0.03, 0, 0, 1, 1, 1));
   for (const z of ROAD_LINES) roadMats.push(mat4(0, 0.015, z, Math.PI / 2, 1, 1, 1));
   const roadGeo = new THREE.PlaneGeometry(ROAD_W, 416);
   roadGeo.rotateX(-Math.PI / 2);
@@ -99,14 +103,14 @@ export function buildCity(): City {
   const zebraMats: THREE.Matrix4[] = [];
   for (const x of ROAD_LINES) for (const z of ROAD_LINES) {
     for (let i = -2; i <= 2; i++) {
-      zebraMats.push(mat4(x + i * 2.6, 0.035, z - ROAD_W / 2 - 1.6, 0, 1, 1, 1));
-      zebraMats.push(mat4(x + i * 2.6, 0.035, z + ROAD_W / 2 + 1.6, 0, 1, 1, 1));
-      zebraMats.push(mat4(x - ROAD_W / 2 - 1.6, 0.035, z + i * 2.6, Math.PI / 2, 1, 1, 1));
-      zebraMats.push(mat4(x + ROAD_W / 2 + 1.6, 0.035, z + i * 2.6, Math.PI / 2, 1, 1, 1));
+      zebraMats.push(mat4(x + i * 2.6, 0.05, z - ROAD_W / 2 - 1.6, 0, 1, 1, 1));
+      zebraMats.push(mat4(x + i * 2.6, 0.05, z + ROAD_W / 2 + 1.6, 0, 1, 1, 1));
+      zebraMats.push(mat4(x - ROAD_W / 2 - 1.6, 0.05, z + i * 2.6, Math.PI / 2, 1, 1, 1));
+      zebraMats.push(mat4(x + ROAD_W / 2 + 1.6, 0.05, z + i * 2.6, Math.PI / 2, 1, 1, 1));
     }
   }
   const zebraGeo = new THREE.PlaneGeometry(1.4, 3.2); zebraGeo.rotateX(-Math.PI / 2);
-  const zebras = instanced(zebraGeo, new THREE.MeshStandardMaterial({ map: zebraTexture(), roughness: 0.75 }), zebraMats);
+  const zebras = instanced(zebraGeo, new THREE.MeshStandardMaterial({ map: zebraTexture(), roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), zebraMats);
   zebras.castShadow = false;
   group.add(zebras);
 
@@ -261,6 +265,7 @@ export function buildCity(): City {
       const side = ((z / 30) % 2 === 0) ? 1 : -1;
       const lx = x + side * (ROAD_W / 2 + 1.1);
       poleMats.push(mat4(lx, 2.9, z, 0, 1, 1, 1));
+      props.push({ x: lx, z, r: 0.24 });
       headMats.push(mat4(lx - side * 1.15, 5.85, z, side > 0 ? 0 : Math.PI, 1, 1, 1));
       glowPos.push(lx - side * 1.15, 5.8, z);
     }
@@ -271,6 +276,7 @@ export function buildCity(): City {
       const side = ((x / 30) % 2 === 0) ? 1 : -1;
       const lz = z + side * (ROAD_W / 2 + 1.1);
       poleMats.push(mat4(x, 2.9, lz, 0, 1, 1, 1));
+      props.push({ x, z: lz, r: 0.24 });
       headMats.push(mat4(x, 5.85, lz - side * 1.15, -side * Math.PI / 2, 1, 1, 1));
       glowPos.push(x, 5.8, lz - side * 1.15);
     }
@@ -307,6 +313,7 @@ export function buildCity(): City {
           if (rng() < 0.65) continue;
           const s = 0.85 + rng() * 0.5;
           trunkMats.push(mat4(tx, 1.1 * s, tz, 0, s, s, s));
+          props.push({ x: tx, z: tz, r: 0.34 * s });
           crownMats.push(mat4(tx, (2.2 + 1.15) * s, tz, rng() * 3, s, s * (0.9 + rng() * 0.35), s));
           crownColors.push(new THREE.Color().setHSL(0.29 + rng() * 0.06, 0.34, 0.3 + rng() * 0.12));
         }
@@ -387,6 +394,7 @@ export function buildCity(): City {
     }
   });
   const signPoleMats = [[9.9, -9.9], [-9.9, -9.9], [-9.9, 9.9], [9.9, 9.9]].map(([x, z]) => mat4(x, 1.9, z, 0, 1, 1, 1));
+  for (const [x, z] of [[9.9, -9.9], [-9.9, -9.9], [-9.9, 9.9], [9.9, 9.9]]) props.push({ x, z, r: 0.26 });
   group.add(instanced(new THREE.CylinderGeometry(0.09, 0.12, 3.8, 8),
     new THREE.MeshStandardMaterial({ color: 0x2c313a, roughness: 0.45, metalness: 0.7 }), signPoleMats));
   signDefs.forEach((d, k) => {
@@ -401,7 +409,7 @@ export function buildCity(): City {
   });
   const streakGeo = new THREE.PlaneGeometry(5.6, 8.5); streakGeo.rotateX(-Math.PI / 2);
   const streakMat = new THREE.MeshBasicMaterial({
-    map: glowTexture(), transparent: true, opacity: 0.0, depthWrite: false, blending: THREE.AdditiveBlending,
+    map: glowTexture(), transparent: true, opacity: 0.0, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
   });
   const streaks = instanced(streakGeo, streakMat, streakMats);
   streakColors.forEach((c, i) => streaks.setColorAt(i, c));
@@ -470,8 +478,8 @@ export function buildCity(): City {
     if (Math.abs(line) <= 60) {
       for (let a = -186; a <= 186; a += 6.2) {
         if (ROAD_LINES.some((l) => Math.abs(a - l) < 12)) continue;
-        bayMats.push(mat4(line + 6.9, 0.04, a, 0, 1, 1, 1));
-        bayMats.push(mat4(a, 0.04, line - 6.9, Math.PI / 2, 1, 1, 1));
+        bayMats.push(mat4(line + 6.9, 0.055, a, 0, 1, 1, 1));
+        bayMats.push(mat4(a, 0.055, line - 6.9, Math.PI / 2, 1, 1, 1));
       }
     }
   }
@@ -482,7 +490,7 @@ export function buildCity(): City {
     new THREE.MeshStandardMaterial({ color: 0x17191d, roughness: 0.7, metalness: 0.4 }), drainMats);
   drains.castShadow = false; group.add(drains);
   const bayGeo = new THREE.PlaneGeometry(0.18, 5.4); bayGeo.rotateX(-Math.PI / 2);
-  const bays = instanced(bayGeo, new THREE.MeshStandardMaterial({ color: 0xd7dde6, roughness: 0.8 }), bayMats);
+  const bays = instanced(bayGeo, new THREE.MeshStandardMaterial({ color: 0xd7dde6, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), bayMats);
   bays.castShadow = false; group.add(bays);
 
   // ---------- 信号灯（中央 3x3 路口，红黄绿由主循环切换） ----------
@@ -498,6 +506,7 @@ export function buildCity(): City {
       const x = ix + ox, z = iz + oz;
       const ry = Math.atan2(-ox, -oz);
       tlPoleMats.push(mat4(x, 2.1, z, 0, 1, 1, 1));
+      props.push({ x, z, r: 0.24 });
       tlHeadMats.push(mat4(x + Math.sin(ry) * 0.22, 3.55, z + Math.cos(ry) * 0.22, ry, 1, 1, 1));
       const grp: 'ns' | 'ew' = Math.abs(ox) === Math.abs(oz) && ox * oz > 0 ? 'ns' : 'ew';
       for (let i = 0; i < 3; i++) {
@@ -532,6 +541,13 @@ export function buildCity(): City {
     for (const off of [-2.1, 2.1]) {
       busPostMats.push(mat4(x + fz * off, 1.25, z - fx * off, 0, 1, 1, 1));
     }
+    for (const off of [-2.1, 2.1]) props.push({ x: x + fz * off, z: z - fx * off, r: 0.2 });
+    // 候车亭整体 AABB（ry 均为直角倍数，长边沿本地 X）
+    {
+      const alongX = Math.abs(Math.cos(ry)) > 0.5;
+      const hw = alongX ? 2.6 : 0.95, hd = alongX ? 0.95 : 2.6;
+      colliders.push({ minX: x - hw, maxX: x + hw, minZ: z - hd, maxZ: z + hd });
+    }
     busRoofMats.push(mat4(x, 2.62, z, ry, 1, 1, 1));
     busBenchMats.push(mat4(x - fx * 0.45, 0.62, z - fz * 0.45, ry, 1, 1, 1));
     busGlassMats.push(mat4(x - fx * 0.85, 1.35, z - fz * 0.85, ry, 1, 1, 1));
@@ -551,6 +567,7 @@ export function buildCity(): City {
     if (rng() < 0.35) continue;
     binMats.push(mat4(bx - 20.6, 0.55, bz - 20.6, rng() * 3, 1, 1, 1));
     binMats.push(mat4(bx + 20.6, 0.55, bz + 20.6, rng() * 3, 1, 1, 1));
+    props.push({ x: bx - 20.6, z: bz - 20.6, r: 0.42 }, { x: bx + 20.6, z: bz + 20.6, r: 0.42 });
   }
   group.add(instanced(new THREE.CylinderGeometry(0.34, 0.29, 0.95, 10),
     new THREE.MeshStandardMaterial({ color: 0x1e5c46, roughness: 0.6, metalness: 0.3 }), binMats));
@@ -570,6 +587,12 @@ export function buildCity(): City {
     railMats.push(mat4(ix - 13.5, 0.18, iz - 9.7, 0, 1, 1, 1));
     railMats.push(mat4(ix + 9.7, 0.18, iz - 13.5, Math.PI / 2, 1, 1, 1));
     railMats.push(mat4(ix - 9.7, 0.18, iz + 13.5, Math.PI / 2, 1, 1, 1));
+    colliders.push(
+      { minX: ix + 10.5, maxX: ix + 16.5, minZ: iz + 9.45, maxZ: iz + 9.95 },
+      { minX: ix - 16.5, maxX: ix - 10.5, minZ: iz - 9.95, maxZ: iz - 9.45 },
+      { minX: ix + 9.45, maxX: ix + 9.95, minZ: iz - 16.5, maxZ: iz - 10.5 },
+      { minX: ix - 9.95, maxX: ix - 9.45, minZ: iz + 10.5, maxZ: iz + 16.5 },
+    );
   }
   group.add(instanced(railGeo,
     new THREE.MeshStandardMaterial({ color: 0x8b95a3, roughness: 0.4, metalness: 0.8 }), railMats));
@@ -587,6 +610,7 @@ export function buildCity(): City {
       const bz2 = bz + (edge === 0 ? -20.9 : edge === 1 ? 20.9 : t);
       const sc = 0.55 + rng() * 0.55;
       bushMats.push(mat4(bx2, 0.42 * sc + 0.14, bz2, rng() * 3, sc, sc * 0.78, sc));
+      props.push({ x: bx2, z: bz2, r: 0.55 * sc });
       bushColors.push(new THREE.Color().setHSL(0.3 + rng() * 0.05, 0.38, 0.28 + rng() * 0.1));
     }
     if (rng() < 0.75) {
@@ -614,7 +638,7 @@ export function buildCity(): City {
   group.add(bushes);
   const grassTex = grassTexture(); grassTex.repeat.set(3, 3);
   const grassGeo = new THREE.PlaneGeometry(11, 8); grassGeo.rotateX(-Math.PI / 2);
-  const grass = instanced(grassGeo, new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.95 }), grassMats);
+  const grass = instanced(grassGeo, new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), grassMats);
   grass.castShadow = false;
   group.add(grass);
 
@@ -622,7 +646,7 @@ export function buildCity(): City {
   // ---------- 建筑基座 AO（烘焙感接触阴影）+ 雨天积水 ----------
   const aoGeo = new THREE.PlaneGeometry(1, 1); aoGeo.rotateX(-Math.PI / 2);
   const ao = instanced(aoGeo, new THREE.MeshBasicMaterial({
-    map: glowTexture(), color: 0x000000, transparent: true, opacity: 0.34, depthWrite: false,
+    map: glowTexture(), color: 0x000000, transparent: true, opacity: 0.34, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   }), aoMats);
   ao.castShadow = false; ao.receiveShadow = false;
   group.add(ao);
@@ -639,7 +663,7 @@ export function buildCity(): City {
   const puddleGeo = new THREE.CircleGeometry(1.6, 20); puddleGeo.rotateX(-Math.PI / 2);
   const puddleMat = new THREE.MeshStandardMaterial({
     color: 0x2c3e50, roughness: 0.04, metalness: 0.85, envMapIntensity: 2.2,
-    transparent: true, opacity: 0, depthWrite: false,
+    transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
   });
   const puddles = instanced(puddleGeo, puddleMat, puddleMats);
   puddles.castShadow = false; puddles.receiveShadow = false;
@@ -647,7 +671,7 @@ export function buildCity(): City {
 
 
   return {
-    group, colliders, facadeMats, signMats, shopMat: shopMatRef.current!, lampHeadMat, lampGlowMat, streakMat,
+    group, colliders, props, facadeMats, signMats, shopMat: shopMatRef.current!, lampHeadMat, lampGlowMat, streakMat,
     roadMat, groundMat, neonSpots, trafficMats, puddleMat, crownMat,
     stats: { buildings: buildingCount, lamps: poleMats.length, trees: trunkMats.length, signs: signSpots.length },
   };
@@ -677,4 +701,25 @@ export function resolveCollisions(pos: THREE.Vector3, radius: number, colliders:
   }
   pos.x = Math.max(-WORLD_R, Math.min(WORLD_R, pos.x));
   pos.z = Math.max(-WORLD_R, Math.min(WORLD_R, pos.z));
+}
+
+/** 圆形碰撞体推出所有道具圆（树/路灯/长椅/消防栓等），返回是否发生推出。 */
+export function resolvePropCollisions(pos: THREE.Vector3, radius: number, props: CircleCollider[]): boolean {
+  let hit = false;
+  for (const p of props) {
+    const dx = pos.x - p.x, dz = pos.z - p.z;
+    const rr = radius + p.r;
+    if (Math.abs(dx) > rr || Math.abs(dz) > rr) continue;
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= rr * rr) continue;
+    hit = true;
+    if (d2 > 1e-6) {
+      const d = Math.sqrt(d2);
+      pos.x = p.x + (dx / d) * rr;
+      pos.z = p.z + (dz / d) * rr;
+    } else {
+      pos.x = p.x + rr;
+    }
+  }
+  return hit;
 }

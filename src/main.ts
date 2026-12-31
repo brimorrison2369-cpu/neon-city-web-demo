@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import './style.css';
-import { buildCity, resolveCollisions, ROAD_LINES, type City } from './city';
+import { buildCity, resolveCollisions, resolvePropCollisions, ROAD_LINES, type City } from './city';
 import { animatePerson, makeCar, makePerson, sharedHeadlightMat, sharedTaillightMat, spinWheels, type Car, type Person } from './characters';
 import { seededRng } from './textures';
 import { AnimatedCharacter, buildSampleStreet, loadAssets, makeRealCar, type SampleStreet } from './sample';
@@ -49,7 +49,7 @@ async function init(): Promise<void> {
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   (scene as unknown as { environmentIntensity: number }).environmentIntensity = 0.45;
 
-  const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1100);
+  const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.3, 1100); // 近平面 0.3 减轻贴花闪烁
 
   // 天空渐变穹顶（地平线暖色 -> 天顶深蓝，随昼夜更新 uniform）
   const skyUniforms = {
@@ -142,7 +142,7 @@ async function init(): Promise<void> {
   scene.add(player.group);
 
   const playerCar = makeCar(0xd92323, true, true);
-  playerCar.group.position.set(5.6, 0, -30);
+  playerCar.group.position.set(5.6, 0.06, -30);
   playerCar.heading = Math.PI;
   playerCar.group.rotation.y = Math.PI;
   scene.add(playerCar.group);
@@ -154,7 +154,7 @@ async function init(): Promise<void> {
   ];
   for (const [color, x, z, h] of parkedDefs) {
     const c = makeCar(color, rng() < 0.3);
-    c.group.position.set(x, 0, z);
+    c.group.position.set(x, Math.abs(x) < 8 && z > -86 && z < -2 ? 0.06 : 0.03, z);
     c.heading = h;
     c.group.rotation.y = h;
     scene.add(c.group);
@@ -170,8 +170,8 @@ async function init(): Promise<void> {
     const dir: 1 | -1 = rng() < 0.5 ? 1 : -1;
     const lane = line + dir * -3.6; // 靠右行驶
     const along = -170 + rng() * 340;
-    if (axis === 'z') car.group.position.set(lane, 0, along);
-    else car.group.position.set(along, 0, lane);
+    if (axis === 'z') car.group.position.set(lane, 0.03, along);
+    else car.group.position.set(along, 0.03, lane);
     car.heading = axis === 'z' ? (dir > 0 ? Math.PI : 0) : (dir > 0 ? -Math.PI / 2 : Math.PI / 2);
     car.group.rotation.y = car.heading;
     car.speed = 8 + rng() * 5;
@@ -310,6 +310,8 @@ async function init(): Promise<void> {
   const pedals = { gas: false, brake: false };
 
   const groundY = (x: number, z: number): number => {
+    // 样板街：路面 0.06 / 人行道 0.2（脚不陷进路面）
+    if (z > -86 && z < -2 && Math.abs(x) < 11.4) return Math.abs(x) < 8.1 ? 0.06 : 0.2;
     const bx = Math.round((x - 30) / 60) * 60 + 30;
     const bz = Math.round((z - 30) / 60) * 60 + 30;
     return Math.abs(x - bx) < 22.5 && Math.abs(z - bz) < 22.5 ? 0.18 : 0;
@@ -341,9 +343,59 @@ async function init(): Promise<void> {
     $('btn-jump').classList.toggle('hidden', driving);
     $('btn-run').classList.toggle('hidden', driving);
     $('btn-action').textContent = driving ? '下车' : '上车';
+    $('app').classList.toggle('driving', driving); // 驾驶时下车按钮避开油门/刹车
     $('hint').textContent = driving
       ? '摇杆转向 · 油门/刹车 · 拖动屏幕转视角'
       : '左摇杆移动 · 拖动右侧转视角 · 靠近汽车点「上车」';
+  }
+
+  // 车身碰撞：沿车长三圆近似 OBB（圆心 -1.5/0/+1.5m、半径 1.05m，覆盖侧面与车头车尾）
+  const CAR_CIRCLE_R = 1.05;
+  function carCircleCenters(car: Car): Array<{ x: number; z: number }> {
+    const fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
+    const p = car.group.position;
+    return [-1.5, 0, 1.5].map((o) => ({ x: p.x + fx * o, z: p.z + fz * o }));
+  }
+  /** 把点推出某辆车的两圆车身，返回是否推出。 */
+  function pushOutOfCar(pos: THREE.Vector3, radius: number, car: Car): boolean {
+    let hit = false;
+    for (let iter = 0; iter < 3; iter++) for (const c of carCircleCenters(car)) {
+      const dx = pos.x - c.x, dz = pos.z - c.z;
+      const rr = radius + CAR_CIRCLE_R;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= rr * rr) continue;
+      hit = true;
+      if (d2 > 1e-6) { const d = Math.sqrt(d2); pos.x = c.x + (dx / d) * rr; pos.z = c.z + (dz / d) * rr; }
+      else pos.x = c.x + rr;
+    }
+    return hit;
+  }
+  /** 驾驶车整体推出楼宇/道具/其他车辆（逐圆求解后平移整车），返回是否撞上。 */
+  function resolveCarCollisions(car: Car): boolean {
+    let hit = false;
+    for (let iter = 0; iter < 2; iter++) {
+      for (const c of carCircleCenters(car)) {
+        const probe = new THREE.Vector3(c.x, 0, c.z);
+        resolveCollisions(probe, CAR_CIRCLE_R, city.colliders);
+        const propHit = resolvePropCollisions(probe, CAR_CIRCLE_R, city.props);
+        let dx = probe.x - c.x, dz = probe.z - c.z;
+        if (dx !== 0 || dz !== 0 || propHit) hit = true;
+        car.group.position.x += dx; car.group.position.z += dz;
+      }
+      for (const other of [...parked, ...traffic.map((t) => t.car)]) {
+        if (other === car) continue;
+        if (Math.abs(other.group.position.x - car.group.position.x) > 7 || Math.abs(other.group.position.z - car.group.position.z) > 7) continue;
+        for (const c of carCircleCenters(car)) {
+          const probe = new THREE.Vector3(c.x, 0, c.z);
+          if (pushOutOfCar(probe, CAR_CIRCLE_R, other)) {
+            hit = true;
+            car.group.position.x += probe.x - c.x;
+            car.group.position.z += probe.z - c.z;
+          }
+        }
+      }
+    }
+    return hit;
   }
 
   function nearestCar(): Car | null {
@@ -370,6 +422,7 @@ async function init(): Promise<void> {
       playerPos.copy(p).addScaledVector(side, -2.1);
       playerPos.y = groundY(playerPos.x, playerPos.z);
       resolveCollisions(playerPos, 0.45, city.colliders);
+      resolvePropCollisions(playerPos, 0.45, city.props);
       currentCar.speed = 0;
       mode = 'foot';
       player.group.visible = true;
@@ -680,12 +733,8 @@ async function init(): Promise<void> {
         player.group.rotation.y += dy * Math.min(1, dt * 12);
       }
       resolveCollisions(playerPos, 0.45, city.colliders);
-      for (const c of parked) { // 不穿停着的车
-        const d = playerPos.distanceTo(c.group.position);
-        if (d < 1.7 && d > 0.001) {
-          playerPos.sub(c.group.position).setLength(1.7).add(c.group.position);
-        }
-      }
+      resolvePropCollisions(playerPos, 0.45, city.props); // 不穿树/路灯/长椅/消防栓等
+      for (const c of [...parked, ...traffic.map((t) => t.car)]) pushOutOfCar(playerPos, 0.38, c);
       const gy = groundY(playerPos.x, playerPos.z);
       if ((jumpQueued || keys.has(' ')) && grounded) { vy = 5.6; grounded = false; }
       jumpQueued = false;
@@ -715,19 +764,15 @@ async function init(): Promise<void> {
       const f = new THREE.Vector3(-Math.sin(car.heading), 0, -Math.cos(car.heading));
       const before = car.group.position.clone();
       car.group.position.addScaledVector(f, car.speed * dt);
-      resolveCollisions(car.group.position, 1.65, city.colliders);
-      if (car.group.position.distanceTo(before) < Math.abs(car.speed * dt) * 0.45 && Math.abs(car.speed) > 3) {
-        car.speed *= 0.35; // 撞楼减速
+      const crashed = resolveCarCollisions(car); // 楼宇/道具/停放与交通车，两圆车身
+      if (crashed && Math.abs(car.speed) > 3
+        && car.group.position.distanceTo(before) < Math.abs(car.speed * dt) * 0.6) {
+        car.speed *= 0.35; // 撞上减速
         toast('撞上了！');
       }
-      for (const other of [...parked, ...traffic.map((t) => t.car)]) {
-        if (other === car) continue;
-        const d = car.group.position.distanceTo(other.group.position);
-        if (d < 3.1 && d > 0.001) {
-          car.group.position.sub(other.group.position).setLength(3.1).add(other.group.position);
-          car.speed *= 0.45;
-        }
-      }
+      // 车身贴合地面高度（人行道/样板街路面不陷轮）
+      const carGroundY = groundY(car.group.position.x, car.group.position.z);
+      car.group.position.y += (carGroundY - car.group.position.y) * Math.min(1, dt * 8);
       car.group.rotation.y = car.heading;
       // 悬挂反馈：加速抬头/刹车点头/转弯侧倾
       const accel = dt > 0 ? (car.speed - car.prevSpeed) / dt : 0;
@@ -785,6 +830,8 @@ async function init(): Promise<void> {
         if (dAvoid < 1.4) speedF = 1.9; // 快步躲开
       }
       npc.pos.addScaledVector(to, npc.speed * speedF * dt);
+      resolveCollisions(npc.pos, 0.4, city.colliders); // NPC 不穿楼
+      resolvePropCollisions(npc.pos, 0.4, city.props); // NPC 不穿树/路灯/垃圾桶等
       npc.pos.y = groundY(npc.pos.x, npc.pos.z);
       npc.person.group.position.copy(npc.pos);
       npc.person.group.rotation.y = Math.atan2(to.x, to.z);
@@ -834,23 +881,34 @@ async function init(): Promise<void> {
       target.y + Math.sin(camPitch) * camDist,
       target.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist,
     );
-    camPos.y = Math.max(camPos.y, 0.7);
-    // 相机防穿楼：沿目标->相机采样，撞楼则把相机拉近
-    for (let i = 1; i <= 8; i++) {
-      const t = i / 8;
+    camPos.y = Math.max(camPos.y, 0.85);
+    // 相机防穿楼：24 步密采样 + 0.55m 球体半径，撞楼把相机拉到墙前
+    const camInside = (x: number, y: number, z: number): boolean => y <= 32
+      && city.colliders.some((b) => x > b.minX - 0.55 && x < b.maxX + 0.55 && z > b.minZ - 0.55 && z < b.maxZ + 0.55);
+    for (let i = 1; i <= 24; i++) {
+      const t = i / 24;
       const sx = target.x + (camPos.x - target.x) * t;
       const sz = target.z + (camPos.z - target.z) * t;
       const sy = target.y + (camPos.y - target.y) * t;
-      if (sy > 30) break;
-      const inside = city.colliders.some((b) => sx > b.minX - 0.4 && sx < b.maxX + 0.4 && sz > b.minZ - 0.4 && sz < b.maxZ + 0.4);
-      if (inside) {
-        const pull = Math.max(0.18, (i - 1) / 8);
+      if (camInside(sx, sy, sz)) {
+        const pull = Math.max(0.16, (i - 1) / 24);
         camPos.lerpVectors(target, camPos, pull);
-        camPos.y = Math.max(camPos.y, 0.9);
+        camPos.y = Math.max(camPos.y, 0.95);
         break;
       }
     }
     camera.position.lerp(camPos, firstFrame ? 1 : Math.min(1, dt * 7));
+    // 平滑滞后复检：最终相机位若仍在楼内，沿视线拉回墙外（不穿墙看室内）
+    if (camInside(camera.position.x, camera.position.y, camera.position.z)) {
+      for (let i = 24; i >= 4; i--) {
+        const t = i / 24;
+        const px = target.x + (camera.position.x - target.x) * t;
+        const py = target.y + (camera.position.y - target.y) * t;
+        const pz = target.z + (camera.position.z - target.z) * t;
+        if (!camInside(px, py, pz)) { camera.position.set(px, Math.max(py, 0.95), pz); break; }
+      }
+    }
+    camera.position.y = Math.max(camera.position.y, 0.8); // 不穿地
     camera.lookAt(target);
     stars.position.copy(camera.position);
 
