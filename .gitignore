@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.DS_Store
+*.local
+chrome-headless-shell/
+# 大源文件/离线资产管线中间产物不进仓库
+assets-src/
+*.blend
+*.fbx
+*.zip
+# 资产已 base64 内嵌 src/assets/*.ts（scripts/embed-assets.mjs 生成），
+# public/ 二进制仅本地留档，不进仓库（推送通道只接受 UTF-8 文本）
+public/assets/

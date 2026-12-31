@@ -1,0 +1,251 @@
+{
+  "network": [
+    {
+      "url": "/assets/index-D3ivxHen.css",
+      "status": 200,
+      "bytes": 5184
+    },
+    {
+      "url": "/assets/index-DWcgXZDS.js",
+      "status": 200,
+      "bytes": 736306
+    },
+    {
+      "url": "/assets/models/character.glb",
+      "status": 200,
+      "bytes": 1653452
+    },
+    {
+      "url": "/assets/models/car-concept.glb",
+      "status": 200,
+      "bytes": 603400
+    },
+    {
+      "url": "/assets/models/street_lamp_01.glb",
+      "status": 200,
+      "bytes": 109604
+    },
+    {
+      "url": "/assets/models/fire_hydrant.glb",
+      "status": 200,
+      "bytes": 285660
+    },
+    {
+      "url": "/assets/models/car-lod.glb",
+      "status": 200,
+      "bytes": 404400
+    },
+    {
+      "url": "/assets/models/exterior_aircon_unit.glb",
+      "status": 200,
+      "bytes": 640968
+    },
+    {
+      "url": "/assets/models/metal_trash_can.glb",
+      "status": 200,
+      "bytes": 365012
+    },
+    {
+      "url": "/assets/models/planter_box_01.glb",
+      "status": 200,
+      "bytes": 165548
+    },
+    {
+      "url": "/assets/models/painted_wooden_bench.glb",
+      "status": 200,
+      "bytes": 120388
+    },
+    {
+      "url": "/assets/models/tree.glb",
+      "status": 200,
+      "bytes": 380736
+    }
+  ],
+  "consoleLogs": [
+    "[info] [NEON CITY] city stats [object Object]",
+    "[info] [NEON CITY] sample street assets loaded",
+    "[info] [NEON CITY] first frame rendered, drawCalls= 334 triangles= 341363"
+  ],
+  "audit": {
+    "assetsLoaded": true,
+    "playerAnimated": true,
+    "npcAnimated": 3,
+    "meshes": 472,
+    "visibleMeshes": 415,
+    "skinnedMeshes": 8,
+    "instancedMeshes": 98,
+    "playerCarChildren": [
+      {
+        "type": "Mesh",
+        "visible": false,
+        "children": 0
+      },
+      {
+        "type": "Mesh",
+        "visible": false,
+        "children": 0
+      },
+      {
+        "type": "Group",
+        "visible": false,
+        "children": 1
+      },
+      {
+        "type": "Mesh",
+        "visible": false,
+        "children": 0
+      },
+      {
+        "type": "Mesh",
+        "visible": false,
+        "children": 0
+      },
+      {
+        "type": "Group",
+        "visible": false,
+        "children": 1
+      },
+      {
+        "type": "Group",
+        "visible": false,
+        "children": 1
+      },
+      {
+        "type": "Group",
+        "visible": false,
+        "children": 1
+      },
+      {
+        "type": "Group",
+        "visible": false,
+        "children": 1
+      },
+      {
+        "type": "Group",
+        "visible": true,
+        "children": 15
+      }
+    ],
+    "playerChildren": [
+      {
+        "type": "Mesh",
+        "visible": false
+      },
+      {
+        "type": "Group",
+        "visible": false
+      },
+      {
+        "type": "Group",
+        "visible": false
+      },
+      {
+        "type": "Group",
+        "visible": false
+      },
+      {
+        "type": "Group",
+        "visible": false
+      },
+      {
+        "type": "Group",
+        "visible": true
+      }
+    ],
+    "playerBox": {
+      "min": [
+        8.053622526120101,
+        0.18,
+        -26.15989999473095
+      ],
+      "max": [
+        9.946377332936274,
+        2.030000023841858,
+        -25.769999995827675
+      ]
+    },
+    "cameraPos": [
+      6.396074051043779,
+      4.2595324849289415,
+      -33.13348679851935
+    ],
+    "animBox": {
+      "min": [
+        8.053622526120101,
+        0.18,
+        -26.159781045145593
+      ],
+      "max": [
+        9.946377332936274,
+        1.96,
+        -25.800026319722154
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "pos": [
+        0,
+        0,
+        0
+      ]
+    },
+    "skinned": [
+      {
+        "name": "Mannequin_1",
+        "visible": true,
+        "bones": 65,
+        "skinBox": {
+          "min": [
+            -0.3405863455402578,
+            0.00031532712788809314,
+            -0.32755326387572836
+          ],
+          "max": [
+            0.3836391986351213,
+            1.7830011193896367,
+            0.36572050124185296
+          ]
+        },
+        "rootBone": [
+          9,
+          0.17950330299523493,
+          -26
+        ],
+        "headBone": [
+          8.983133999973004,
+          1.6646224052342664,
+          -25.991861433332335
+        ]
+      },
+      {
+        "name": "Mannequin_2",
+        "visible": true,
+        "bones": 65,
+        "skinBox": {
+          "min": [
+            -0.3239761949780373,
+            0.097772144616699,
+            -0.30481040442824536
+          ],
+          "max": [
+            0.378689436833902,
+            1.6399802379491464,
+            0.1977764951054013
+          ]
+        },
+        "rootBone": [
+          9,
+          0.17950330299523493,
+          -26
+        ],
+        "headBone": [
+          8.983133999973004,
+          1.6646224052342664,
+          -25.991861433332335
+        ]
+      }
+    ]
+  }
+}

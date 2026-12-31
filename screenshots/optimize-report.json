@@ -1,0 +1,119 @@
+[
+  {
+    "file": "car-concept.glb",
+    "before": {
+      "meshes": 42,
+      "tris": 29449
+    },
+    "after": {
+      "meshes": 42,
+      "tris": 19991
+    },
+    "beforeBytes": 1184740,
+    "afterBytes": 948268
+  },
+  {
+    "file": "car-lod.glb",
+    "before": {
+      "meshes": 42,
+      "tris": 29449
+    },
+    "after": {
+      "meshes": 41,
+      "tris": 14804
+    },
+    "beforeBytes": 1184740,
+    "afterBytes": 815700
+  },
+  {
+    "file": "fire_hydrant.glb",
+    "before": {
+      "meshes": 10,
+      "tris": 86316
+    },
+    "after": {
+      "meshes": 10,
+      "tris": 2424
+    },
+    "beforeBytes": 551752,
+    "afterBytes": 285660
+  },
+  {
+    "file": "exterior_aircon_unit.glb",
+    "before": {
+      "meshes": 2,
+      "tris": 18986
+    },
+    "after": {
+      "meshes": 2,
+      "tris": 3442
+    },
+    "beforeBytes": 691548,
+    "afterBytes": 641260
+  },
+  {
+    "file": "street_lamp_01.glb",
+    "before": {
+      "meshes": 1,
+      "tris": 30610
+    },
+    "after": {
+      "meshes": 1,
+      "tris": 1966
+    },
+    "beforeBytes": 274824,
+    "afterBytes": 118896
+  },
+  {
+    "file": "metal_trash_can.glb",
+    "before": {
+      "meshes": 8,
+      "tris": 13960
+    },
+    "after": {
+      "meshes": 8,
+      "tris": 1114
+    },
+    "beforeBytes": 449664,
+    "afterBytes": 365012
+  },
+  {
+    "file": "planter_box_01.glb",
+    "before": {
+      "meshes": 1,
+      "tris": 8094
+    },
+    "after": {
+      "meshes": 1,
+      "tris": 1294
+    },
+    "beforeBytes": 214492,
+    "afterBytes": 165548
+  },
+  {
+    "file": "painted_wooden_bench.glb",
+    "before": {
+      "meshes": 1,
+      "tris": 630
+    },
+    "after": {
+      "meshes": 1,
+      "tris": 440
+    },
+    "beforeBytes": 121752,
+    "afterBytes": 120388
+  },
+  {
+    "file": "character.glb",
+    "before": {
+      "meshes": 1,
+      "tris": 13744
+    },
+    "after": {
+      "meshes": 1,
+      "tris": 7558
+    },
+    "beforeBytes": 1653452,
+    "afterBytes": 293756
+  }
+]

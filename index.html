@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b1020" />
+    <title>NEON CITY — 现代都市开放世界</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game"></canvas>
+
+      <!-- 首帧/加载/错误状态：绝不白屏 -->
+      <div id="boot">
+        <div class="boot-title">NEON CITY</div>
+        <div id="boot-status">正在生成城市…</div>
+        <div class="boot-bar"><div id="boot-fill"></div></div>
+      </div>
+
+      <!-- 左上：金钱 / 任务 / 小地图 -->
+      <div id="hud-tl" class="hidden">
+        <div id="money">$ 500</div>
+        <div id="mission">任务：前往标记点</div>
+        <canvas id="minimap" width="132" height="132"></canvas>
+        <div id="perf">— fps</div>
+      </div>
+
+      <!-- 右上：昼夜 / 雨天 / 画质 -->
+      <div id="hud-tr" class="hidden">
+        <button id="btn-time" class="chip" aria-label="切换昼夜">🌇 黄昏</button>
+        <button id="btn-rain" class="chip" aria-label="切换雨天">🌧 雨天</button>
+        <button id="btn-quality" class="chip" aria-label="切换画质">画质·自动</button>
+      </div>
+
+      <div id="toast" class="hidden"></div>
+      <div id="hint" class="hidden">左摇杆移动 · 拖动右侧转视角 · 靠近汽车点「上车」</div>
+      <div id="speedo" class="hidden"><span id="speed">0</span><small>km/h</small></div>
+      <div id="rotate-tip" class="hidden">横屏体验更佳（竖屏也可玩）</div>
+
+      <!-- 左下：虚拟摇杆 -->
+      <div id="joystick" class="hidden"><div id="stick"></div></div>
+
+      <!-- 右下：动作按钮（分散排布，不堆叠） -->
+      <button id="btn-action" class="round hidden" aria-label="上车或下车">上车</button>
+      <button id="btn-jump" class="round hidden" aria-label="跳跃">跳</button>
+      <button id="btn-run" class="round hidden" aria-label="奔跑切换">跑</button>
+      <button id="btn-gas" class="pedal hidden" aria-label="油门">油门</button>
+      <button id="btn-brake" class="pedal hidden" aria-label="刹车倒车">刹车</button>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
