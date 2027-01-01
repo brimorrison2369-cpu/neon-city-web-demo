@@ -908,6 +908,7 @@ export class AnimatedCharacter {
         o.geometry = geo;
         const pos = geo.attributes.position;
         const cols = new Float32Array(pos.count * 3);
+        const surfaces = new Float32Array(pos.count); // 0 皮肤 / 1 布料 / 2 头发 / 3 鞋革，供 shader 分粗糙度
         const shirt = new THREE.Color(mainColor), pants = new THREE.Color(jointColor), shoes = new THREE.Color(0xe8e6df);
         const shirtDark = shirt.clone().multiplyScalar(0.6);
         const shirtLight = shirt.clone().lerp(new THREE.Color(0xffffff), 0.32);
@@ -972,15 +973,27 @@ export class AnimatedCharacter {
           else if (vz > 0.03 && t > 0.034 && t < 0.058 && Math.floor(t * 220) % 2 === 0) c = eyeWhite; // 鞋带横条
           else c = vz > 0.09 ? shirt : shoes; // 鞋头配色 + 鞋面
           cols[vi * 3] = c.r; cols[vi * 3 + 1] = c.g; cols[vi * 3 + 2] = c.b;
+          surfaces[vi] = isHair ? 2 : t <= 0.06 ? 3 : (t > 0.82 && ax <= 0.16) || (ax > 0.27 && t < 0.6) ? 0 : 1;
         }
         geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+        geo.setAttribute('aSurface', new THREE.BufferAttribute(surfaces, 1));
         const mapped = mats.map((m) => {
           const c = (m as THREE.MeshStandardMaterial).clone();
           c.color.set(0xffffff);
           c.vertexColors = true;
-          c.roughness = 0.6; // 皮肤/衣服折中粗糙度，带环境反射不塑料
-          c.envMapIntensity = 0.4;
-          c.metalness = 0.02; // 原材质金属度会让头发反成灰色
+          c.roughness = 0.72;
+          c.envMapIntensity = 0.42;
+          c.metalness = 0.0; // 原材质金属度会让头发反成灰色
+          // 同一骨骼网格按顶点表面类型分粗糙度：皮肤微光泽、布料哑光、头发半光泽、鞋革较亮
+          c.onBeforeCompile = (shader) => {
+            shader.vertexShader = 'attribute float aSurface; varying float vSurface;\n' + shader.vertexShader.replace(
+              '#include <begin_vertex>', '#include <begin_vertex>\n vSurface = aSurface;');
+            shader.fragmentShader = 'varying float vSurface;\n' + shader.fragmentShader.replace(
+              '#include <roughnessmap_fragment>',
+              `#include <roughnessmap_fragment>
+              roughnessFactor = vSurface < 0.5 ? 0.48 : vSurface < 1.5 ? 0.88 : vSurface < 2.5 ? 0.62 : 0.38;`);
+          };
+          c.customProgramCacheKey = () => 'neon-character-surface';
           return c;
         });
         // 单材质必须赋单个 Material：赋数组而几何无 groups 时 three.js 不绘制（人物隐形根因）

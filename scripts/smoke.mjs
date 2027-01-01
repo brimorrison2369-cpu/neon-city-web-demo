@@ -80,10 +80,13 @@ const moved = Math.hypot(state1.player.x - state0.player.x, state1.player.z - st
 console.log('moved meters', moved.toFixed(2));
 if (moved < 1) fail('player did not move with touch joystick');
 // 键盘 WASD（合成事件验证处理逻辑）
+await page.evaluate(() => window.__NEON__.teleport(0, -26)); // 开阔路面，避免摇杆测试后贴墙导致 WASD 假失败
 const kb0 = await page.evaluate(() => window.__NEON__.state());
-await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w' })));
-await page.evaluate(() => window.__NEON__.simulate(1.5));
-await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'w' })));
+await page.evaluate(() => {
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w' }));
+  window.__NEON__.simulate(1.5);
+  window.dispatchEvent(new KeyboardEvent('keyup', { key: 'w' }));
+});
 const kb1 = await page.evaluate(() => window.__NEON__.state());
 const kbMoved = Math.hypot(kb1.player.x - kb0.player.x, kb1.player.z - kb0.player.z);
 console.log('keyboard W moved meters', kbMoved.toFixed(2), 'keys', JSON.stringify(kb1.keys));
@@ -95,7 +98,7 @@ await new Promise((r) => setTimeout(r, 400));
 let st = await page.evaluate(() => window.__NEON__.state());
 if (st.mode !== 'drive') {
   // 移动测试后离车太远：传送回出生车边再上车
-  await page.evaluate(() => { window.__NEON__.teleport(9.2, 21); window.__NEON__.toggleCar(); });
+  await page.evaluate(() => { window.__NEON__.teleport(7.6, -30); window.__NEON__.toggleCar(); }); // 当前玩家车在 (5.6,-30)
   await new Promise((r) => setTimeout(r, 400));
   st = await page.evaluate(() => window.__NEON__.state());
 }

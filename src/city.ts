@@ -22,6 +22,7 @@ export interface City {
   colliders: Aabb[];
   props: CircleCollider[];
   facadeMats: THREE.MeshStandardMaterial[];
+  skylineMat: THREE.MeshStandardMaterial;
   signMats: THREE.MeshStandardMaterial[];
   lampHeadMat: THREE.MeshStandardMaterial;
   lampGlowMat: THREE.PointsMaterial;
@@ -58,16 +59,38 @@ function mat4(x: number, y: number, z: number, ry: number, sx: number, sy: numbe
   return dummy.matrix.clone();
 }
 
-/** 让楼宇贴图按楼体真实尺寸平铺（窗户不被拉长），三套立面共用此补丁。 */
-function patchFacade(material: THREE.MeshStandardMaterial): void {
+/**
+ * 让楼宇贴图按楼体真实尺寸平铺，并按窗格哈希随机亮灭/亮度/色温。
+ * 横向重复按当前面的真实宽度取整：窄面不再挤压窗户，转角不再切出半扇窗。
+ * 零新增 Draw Call/三角面/贴图采样；远处按像素足迹混合回平均亮窗率防摩尔纹。
+ */
+function patchFacade(material: THREE.MeshStandardMaterial, litRatio = 0, randomizeWindows = false): void {
   material.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader.replace(
+    shader.uniforms.uFacadeLitRatio = { value: litRatio };
+    shader.uniforms.uFacadeRandomize = { value: randomizeWindows ? 1 : 0 };
+    shader.vertexShader = `
+      varying vec2 vFacadeCellUv;
+      varying vec3 vFacadeSeed;
+    ` + shader.vertexShader.replace(
       '#include <uv_vertex>',
       `#include <uv_vertex>
+      vFacadeCellUv = vMapUv;
+      vFacadeSeed = vec3(0.0);
       #ifdef USE_INSTANCING
         vec3 iScale = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
-        vec2 facadeRepeat = vec2(max(iScale.x, iScale.z) / 4.0, iScale.y / 4.0);
+        vec2 facadeRepeat;
+        if (abs(normal.y) > 0.5) {
+          facadeRepeat = vec2(max(1.0, floor(iScale.x / 4.0 + 0.5)), max(1.0, floor(iScale.z / 4.0 + 0.5)));
+        } else {
+          float faceWidth = abs(normal.x) > 0.5 ? iScale.z : iScale.x;
+          facadeRepeat = vec2(max(1.0, floor(faceWidth / 4.0 + 0.5)), max(1.0, floor(iScale.y / 4.0 + 0.5)));
+        }
         vMapUv *= facadeRepeat;
+        vFacadeCellUv = vMapUv;
+        float facadeFace = normal.x > 0.5 ? 1.0 : normal.x < -0.5 ? 2.0
+          : normal.z > 0.5 ? 3.0 : normal.z < -0.5 ? 4.0 : 5.0;
+        // 量化实例坐标作种子：同栋楼各窗不同、正反面不同、相邻楼也不同
+        vFacadeSeed = vec3(floor((instanceMatrix[3].xz + vec2(720.0)) / 7.0), facadeFace);
         #ifdef USE_EMISSIVEMAP
           vEmissiveMapUv *= facadeRepeat;
         #endif
@@ -82,8 +105,46 @@ function patchFacade(material: THREE.MeshStandardMaterial): void {
         #endif
       #endif`,
     );
+    shader.fragmentShader = `
+      varying vec2 vFacadeCellUv;
+      varying vec3 vFacadeSeed;
+      uniform float uFacadeLitRatio;
+      uniform float uFacadeRandomize;
+      float facadeHash(vec2 p) {
+        p = fract(p * vec2(123.34, 345.45));
+        p += dot(p, p + 34.345);
+        return fract(p.x * p.y);
+      }
+      vec2 facadeCellKey(float salt) {
+        return floor(vFacadeCellUv) + vFacadeSeed.xy * vec2(17.0, 29.0)
+          + vec2(vFacadeSeed.z * 41.0 + salt * 67.0, vFacadeSeed.z * 13.0 + salt * 31.0);
+      }
+    ` + shader.fragmentShader
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        if (uFacadeRandomize > 0.5) {
+          // 白天也给每格 ±4% 色调，整面立面不再是同一张窗帘的点阵
+          diffuseColor.rgb *= 0.96 + facadeHash(facadeCellKey(3.0)) * 0.08;
+        }`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        if (uFacadeRandomize > 0.5) {
+          float litHash = facadeHash(facadeCellKey(0.0));
+          float brightHash = facadeHash(facadeCellKey(1.0));
+          float tempHash = facadeHash(facadeCellKey(2.0));
+          float cellPixels = 1.0 / max(max(fwidth(vFacadeCellUv.x), fwidth(vFacadeCellUv.y)), 0.0001);
+          float cellBlend = smoothstep(1.5, 5.0, cellPixels);
+          float litGate = mix(uFacadeLitRatio, step(litHash, uFacadeLitRatio), cellBlend);
+          float brightness = mix(1.0, 0.55 + brightHash * 0.6, cellBlend);
+          vec3 temperature = mix(vec3(1.0), mix(vec3(1.08, 0.92, 0.74), vec3(0.78, 0.9, 1.12), tempHash), cellBlend);
+          totalEmissiveRadiance *= litGate * brightness * temperature;
+        }`,
+      );
   };
-  material.customProgramCacheKey = () => 'neon-facade';
+  material.customProgramCacheKey = () => 'neon-facade-v2';
 }
 
 export function buildCity(): City {
@@ -166,7 +227,7 @@ export function buildCity(): City {
       normalMap: f.normalMap, normalScale: new THREE.Vector2(0.9, 0.9),
       roughnessMap: f.roughnessMap, roughness: 1, metalness: 0.1, envMapIntensity: 0.75,
     });
-    patchFacade(m);
+    patchFacade(m, d.lit, true);
     return m;
   });
   const buildingMats: THREE.Matrix4[][] = [[], [], []];
@@ -340,7 +401,20 @@ export function buildCity(): City {
     const h = 40 + rng() * 110;
     skylineMats.push(mat4(Math.cos(a) * r, h / 2, Math.sin(a) * r, rng() * 3, 26 + rng() * 30, h, 26 + rng() * 30));
   }
-  const skyline = instanced(boxGeo, facadeMats[1], skylineMats); // 远景用玻璃幕墙立面，不再纯蓝方块
+  const skylineMat = facadeMats[0].clone();
+  skylineMat.fog = false; // 远景不被指数雾吞成色块，靠自身灰调+窗格保持城市层次
+  skylineMat.color.set(0x77828d);
+  patchFacade(skylineMat, 0.52, true);
+  const skyline = instanced(boxGeo, skylineMat, skylineMats); // 石材立面+逐窗随机亮灭，避免雾中淡蓝剪影
+  {
+    const c = new THREE.Color();
+    const tints = [0x9aa3ad, 0xb0a294, 0x8d99a6, 0xa89a8c, 0x7f8b96];
+    skylineMats.forEach((_, j) => {
+      c.set(tints[Math.floor(rng() * tints.length)]).multiplyScalar(0.82 + rng() * 0.3);
+      skyline.setColorAt(j, c);
+    });
+    if (skyline.instanceColor) skyline.instanceColor.needsUpdate = true;
+  }
   skyline.castShadow = false; skyline.receiveShadow = false;
   group.add(skyline);
 
@@ -974,7 +1048,7 @@ export function buildCity(): City {
 
 
   return {
-    group, colliders, props, facadeMats, signMats, shopMat: shopMatRef.current!, lampHeadMat, lampGlowMat, streakMat,
+    group, colliders, props, facadeMats, skylineMat, signMats, shopMat: shopMatRef.current!, lampHeadMat, lampGlowMat, streakMat,
     roadMat, groundMat, sidewalkMat, zebraMat, signGlowMat, neonTubeMat, setTrafficGlow,
     neonSpots, trafficMats, puddleMat, crownMat,
     stats: { buildings: buildingCount, lamps: poleMats.length, trees: trunkMats.length + trunkOuterMats.length, signs: signSpots.length },

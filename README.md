@@ -145,3 +145,9 @@ ArrayBuffer/Blob URL，不走网络请求）。`public/assets/` 二进制仅本�
 - 后处理：UnrealBloom 半分辨率、阈值 0.9、强度 0.38，默认关（辉光片模拟），
   帧率充足自动开、掉帧/省电自动关，`__NEON__.setBloom(bool|null)` 可强制；
   ACES Filmic + FogExp2 指数雾 + 湿滑地面反射（粗糙度遮罩）。
+
+### 窗格去重复 + 人物表面材质（2027-01-01 云端阶段）
+- 建筑立面 emissive 恒画亮窗，`patchFacade` shader 按窗格哈希逐窗决定亮灭（石材 55% / 玻璃幕墙 62% / 砖楼 45%）、亮度与冷暖色温；白天逐格 ±4% 色调。横向平铺按当前面真实宽度取整，窄面窗不再挤压、转角不再切半窗；远处按像素足迹混合回平均亮窗率防摩尔纹。零新增 Draw Call/三角面/贴图采样，远景天际线同享随机亮窗，不再是纯蓝方块。
+- 骨骼人物新增 `aSurface` 顶点属性，同一网格内皮肤/布料/头发/鞋革分别使用 0.48/0.88/0.62/0.38 粗糙度，金属度归零，减少塑料感；不新增网格或 Draw Call。
+- 环境反射强度随昼夜与湿地面动态调整（夜里压低、雨天略升），真实光照层次更稳定。
+- 验收截图：`screenshots/stage-facade-day.png`、`screenshots/stage-facade-night-rain.png`、`screenshots/stage-character.png`（无头 SwiftShader，帧率不代表真机）。

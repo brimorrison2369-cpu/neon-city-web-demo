@@ -807,8 +807,12 @@ async function init(): Promise<void> {
     hemi.color.copy(skyTmp).lerp(tmpColorB.set(0xffffff), 0.35);
     hemi.groundColor.set(0x241e3d).lerp(tmpColorA.set(0x4a4038), dayF); // 夜里地面反紫蓝霓虹
     renderer.toneMappingExposure = 1.04 + dayF * 0.06 + nightF * wet * 0.05;
+    // 环境反射随昼夜/湿地面变化：夜里压低室内感反射，雨天湿表面略增强
+    (scene as unknown as { environmentIntensity: number }).environmentIntensity = 0.26 + dayF * 0.3 + wet * 0.1;
 
     for (const m of city.facadeMats) m.emissiveIntensity = 0.04 + nightF * 1.2;
+    city.skylineMat.emissiveIntensity = 0.03 + nightF * 0.95;
+    city.skylineMat.color.setScalar(0.34 + dayF * 0.34).lerp(tmpColorA.set(0x8fa3b8), 0.35);
     for (const m of city.signMats) m.emissiveIntensity = 0.38 + nightF * 1.25; // 克制：招牌文字/底色可读，不纯白死块
     city.shopMat.emissiveIntensity = 0.16 + nightF * 0.5; // 深色橱窗夜里微亮
     city.lampHeadMat.emissiveIntensity = 0.06 + nightF * 2.6;

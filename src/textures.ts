@@ -252,15 +252,12 @@ export interface FacadeSet { map: THREE.CanvasTexture; emissive: THREE.CanvasTex
 
 /**
  * 楼宇立面：一个 4m×4m 单元（含一扇窗），靠 shader 按楼体实际尺寸平铺，
- * 因此高楼不会把窗户拉长。emissive 图只画亮着的窗，夜里发光。
+ * 因此高楼不会把窗户拉长。emissive 图恒画亮窗，逐窗亮灭由 city.ts 的 shader 按窗格哈希决定。
  */
-export function facadeTextures(base: string, trim: string, seed: number, litRatio: number, style: 'stone' | 'glass' | 'brick' = 'stone'): FacadeSet {
+export function facadeTextures(base: string, trim: string, seed: number, _litRatio: number, style: 'stone' | 'glass' | 'brick' = 'stone'): FacadeSet {
   const rng = seededRng(seed);
-  const lit: boolean[] = [];
   if (style === 'glass') {
     // 玻璃幕墙：整面反射玻璃 + 竖框/层间横框，夜里整块亮起
-    const isLit = rng() < litRatio;
-    lit.push(isLit);
     const map = scaled(256, 256, 2, (g, w, h) => { // 512²
       const grad = g.createLinearGradient(0, 0, w, h);
       grad.addColorStop(0, '#7e9db4'); grad.addColorStop(0.45, '#46627a'); grad.addColorStop(1, '#24384a');
@@ -279,7 +276,7 @@ export function facadeTextures(base: string, trim: string, seed: number, litRati
     });
     const emissive = scaled(256, 256, 2, (g, w, h) => {
       g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
-      if (isLit) {
+      {
         const grad = g.createLinearGradient(0, 0, 0, h);
         grad.addColorStop(0, '#ffe7bd'); grad.addColorStop(1, '#e8a95e');
         g.fillStyle = grad; g.fillRect(7, 0, w - 14, h - 12);
@@ -354,11 +351,10 @@ export function facadeTextures(base: string, trim: string, seed: number, litRati
     g.fillStyle = drip; g.fillRect(92, 224, 72, 32);
     g.fillStyle = 'rgba(235,238,242,0.35)'; g.fillRect(54, 212, 148, 7);
     g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(54, 219, 148, 5);
-    lit.push(rng() < litRatio);
   });
   const emissive = scaled(256, 256, 2, (g) => {
     g.fillStyle = '#000'; g.fillRect(0, 0, 256, 256);
-    if (lit[0]) {
+    {
       const warm = rng() < 0.75;
       const grad = g.createLinearGradient(0, 44, 0, 204);
       grad.addColorStop(0, warm ? '#ffe3b0' : '#cfe9ff');
