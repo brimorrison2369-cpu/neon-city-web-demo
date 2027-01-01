@@ -7,6 +7,7 @@ import { character } from './assets/character';
 import { exteriorAirconUnit } from './assets/exteriorAirconUnit';
 import { fireHydrant } from './assets/fireHydrant';
 import { metalTrashCan } from './assets/metalTrashCan';
+import { outdoorTableChairSet01 } from './assets/outdoorTableChairSet01';
 import { paintedWoodenBench } from './assets/paintedWoodenBench';
 import { planterBox01 } from './assets/planterBox01';
 import { streetLamp01 } from './assets/streetLamp01';
@@ -30,6 +31,7 @@ export const MODEL_DATA: Record<string, string> = {
   'exterior_aircon_unit.glb': exteriorAirconUnit,
   'fire_hydrant.glb': fireHydrant,
   'metal_trash_can.glb': metalTrashCan,
+  'outdoor_table_chair_set_01.glb': outdoorTableChairSet01,
   'painted_wooden_bench.glb': paintedWoodenBench,
   'planter_box_01.glb': planterBox01,
   'street_lamp_01.glb': streetLamp01,

@@ -3,28 +3,26 @@
 // 写实轿车 GLB（CC BY 4.0，减面版）+ Quaternius CC0 骨骼动画人物
 // + Poly Haven CC0 街景道具/行道树（减面版）。素材来源见 README。
 import * as THREE from 'three';
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { loadGlb } from './assets-pool';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { City } from './city';
-import { signTexture, storefrontTexture } from './textures';
+import { darkInteriorTexture, glowTexture, roughNoiseTexture, signTexture, streakTexture, wetRoughnessTexture } from './textures';
 import { INTERIOR_DEFS } from './interiors';
-import { modelBuffer, textureUrl } from './assets-data';
+import { textureUrl } from './assets-data';
 
 export interface Assets {
   character: GLTF;
   cars: { real: GLTF; lod: GLTF };
   props: Record<string, GLTF>;
   tree: GLTF | null;
+  cafeSet: GLTF | null; // Poly Haven outdoor_table_chair_set_01 (CC0)，资产管线新接入
 }
 
 export async function loadAssets(onProgress: (msg: string, pct: number) => void): Promise<Assets | null> {
-  const manager = new THREE.LoadingManager();
-  const loader = new GLTFLoader(manager);
-  loader.setMeshoptDecoder(MeshoptDecoder);
-  // 资产已 base64 内嵌源码，解码后直接 parse，不走网络请求
-  const load = (name: string) => loader.parseAsync(modelBuffer(name), '');
+  // 统一走资产缓存池（assets-pool.ts）：内嵌资产解码 parse，重复请求共享缓存
+  const load = (name: string) => loadGlb(name);
   try {
     onProgress('正在加载写实素材（人物/轿车/街景道具）…', 72);
     const [character, realCar, lodCar, lamp, hydrant, aircon, trash, planter, bench] =
@@ -38,11 +36,18 @@ export async function loadAssets(onProgress: (msg: string, pct: number) => void)
       console.warn('[NEON CITY] 行道树 GLB 加载失败，样板街暂缺 GLB 树', err);
       return null;
     });
+    // 新外部资产（资产驱动管线验证）：Poly Haven 户外桌椅套装 CC0，
+    // 9,828→4,998 三角（simplify 下限，薄片椅条）+ 贴图 1k→512 WebP + meshopt，
+    // base64 内嵌走 embed 流程；只放 2 套实例化守三角面。
+    const cafeSet = await load('outdoor_table_chair_set_01.glb').catch((err) => {
+      console.warn('[NEON CITY] 咖啡桌椅 GLB 加载失败', err);
+      return null;
+    });
     return {
       character,
       cars: { real: realCar, lod: lodCar },
       props: { lamp, hydrant, aircon, trash, planter, bench },
-      tree,
+      tree, cafeSet,
     };
   } catch (err) {
     console.warn('[NEON CITY] GLB 素材加载失败，回退程序化模型', err);
@@ -64,6 +69,12 @@ export interface SampleStreet {
   glassMat: THREE.MeshStandardMaterial;
   lampGlowMat: THREE.PointsMaterial;
   roadMat: THREE.MeshStandardMaterial;
+  paveMat: THREE.MeshStandardMaterial;
+  signGlowMat: THREE.MeshBasicMaterial;
+  streakMat: THREE.MeshBasicMaterial;
+  neonTubeMat: THREE.MeshBasicMaterial;
+  globeMat: THREE.MeshStandardMaterial;
+  shopGlowMat: THREE.MeshStandardMaterial;
 }
 
 export interface PropPlacement { targetH: number; x: number; y: number; z: number; ry: number; scaleXZ?: number }
@@ -72,7 +83,7 @@ export interface PropPlacement { targetH: number; x: number; y: number; z: numbe
  * 把同一 GLB 道具的多个摆放合并为 InstancedMesh（每个子网格一个实例化网格），
  * 替代逐个 clone：空调/路灯等克隆不再线性增加 Draw Calls。
  */
-function addInstancedProp(group: THREE.Group, gltf: GLTF, placements: PropPlacement[]): void {
+export function addInstancedProp(group: THREE.Group, gltf: GLTF, placements: PropPlacement[]): void {
   if (!placements.length) return;
   const template = gltf.scene.clone(true);
   template.updateMatrixWorld(true);
@@ -136,7 +147,8 @@ export function buildSampleStreet(city: City, assets: Assets | null): SampleStre
   const roadMat = new THREE.MeshStandardMaterial({
     map: pbrTexture('asphalt_diff.webp', true, 2, 14),
     normalMap: pbrTexture('asphalt_nor.webp', false, 2, 14),
-    roughnessMap: pbrTexture('asphalt_rough.webp', false, 2, 14),
+    // 程序湿滑遮罩替代外部 roughness：干区半光、水渍/水痕低粗糙度镜面反射
+    roughnessMap: (() => { const t = wetRoughnessTexture(424, 178); t.repeat.set(2, 14); return t; })(),
     roughness: 1, metalness: 0.04, envMapIntensity: 0.75,
   });
   const road = new THREE.Mesh(new THREE.PlaneGeometry(16, LEN), roadMat);
@@ -176,7 +188,7 @@ export function buildSampleStreet(city: City, assets: Assets | null): SampleStre
   const paveMat = new THREE.MeshStandardMaterial({
     map: pbrTexture('pavement_diff.webp', true, 2, 16),
     normalMap: pbrTexture('pavement_nor.webp', false, 2, 16),
-    roughnessMap: pbrTexture('pavement_rough.webp', false, 2, 16),
+    roughnessMap: (() => { const t = wetRoughnessTexture(425, 208, 78); t.repeat.set(2, 16); return t; })(),
     roughness: 1, metalness: 0.02, envMapIntensity: 0.5,
   });
   for (const side of [-1, 1]) {
@@ -197,16 +209,18 @@ export function buildSampleStreet(city: City, assets: Assets | null): SampleStre
   const brickMat = new THREE.MeshStandardMaterial({
     map: pbrTexture('brick_diff.webp', true, 5, 7),
     normalMap: pbrTexture('brick_nor.webp', false, 5, 7),
-    roughness: 0.9, envMapIntensity: 0.4,
+    roughnessMap: (() => { const t = roughNoiseTexture(426, 226); t.repeat.set(5, 7); return t; })(),
+    roughness: 1, envMapIntensity: 0.4,
   });
   const plasterMat = new THREE.MeshStandardMaterial({
     map: pbrTexture('plaster_diff.webp', true, 4, 6),
     normalMap: pbrTexture('plaster_nor.webp', false, 4, 6),
-    color: 0xd8cfc2, roughness: 0.92, envMapIntensity: 0.4,
+    roughnessMap: (() => { const t = roughNoiseTexture(427, 214); t.repeat.set(4, 6); return t; })(),
+    color: 0xd8cfc2, roughness: 1, envMapIntensity: 0.4,
   });
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x7fa8c4, roughness: 0.06, metalness: 0.1, envMapIntensity: 2.2,
-    transparent: true, opacity: 0.62, emissive: 0xffd9a0, emissiveIntensity: 0.04,
+    color: 0x5f87a8, roughness: 0.035, metalness: 0.15, envMapIntensity: 3.1, // 参考图玻璃幕墙镜面反射
+    transparent: true, opacity: 0.58, emissive: 0xffd9a0, emissiveIntensity: 0.04,
   });
   const frameMat = new THREE.MeshStandardMaterial({ color: 0x22262d, roughness: 0.5, metalness: 0.6 });
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x191d24, roughness: 0.6, metalness: 0.4 });
@@ -330,7 +344,8 @@ export function buildSampleStreet(city: City, assets: Assets | null): SampleStre
   addInst(unitBox, darkMat, parapetMats);
   addInst(unitBox, new THREE.MeshStandardMaterial({ color: 0x8f979f, roughness: 0.65, metalness: 0.4 }), roofBoxMats);
   addInst(unitBox, darkMat, entryMats);
-  addInst(unitBox, darkMat, canopyMats, true);
+  // 平雨棚已由下方欧式斜雨棚替代（canopyMats 仅保留收集）
+  void canopyMats;
   signDefs.forEach((sd, k) => {
     const tex = signTexture(sd.text, sd.color, sd.sub);
     const m = new THREE.MeshStandardMaterial({
@@ -339,10 +354,85 @@ export function buildSampleStreet(city: City, assets: Assets | null): SampleStre
     city.signMats.push(m);
     addInst(new THREE.PlaneGeometry(7.0, 1.9), m, signBuckets[k]); // 高 3.8..5.7：雨棚顶 3.62 与窗底 5.89 之间
   });
-  const shopTex = storefrontTexture();
-  addInst(new THREE.PlaneGeometry(8.6, 3.1), new THREE.MeshStandardMaterial({
-    map: shopTex, emissiveMap: shopTex, emissive: 0xffffff, emissiveIntensity: 0.5, roughness: 0.85,
-  }), shopGlowMats);
+  // ---------- 视觉锚点：霓虹光晕片 + 湿地面倒影条 + 霓虹灯管（模拟 Bloom，零后处理） ----------
+  const signGlowMat = new THREE.MeshBasicMaterial({
+    map: glowTexture(), transparent: true, opacity: 0.16, depthWrite: false,
+    blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  });
+  const streakMat = new THREE.MeshBasicMaterial({
+    map: streakTexture(), transparent: true, opacity: 0.12, depthWrite: false,
+    blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+  });
+  {
+    const haloMats: THREE.Matrix4[] = [], haloCols: THREE.Color[] = [];
+    const streakMats: THREE.Matrix4[] = [], streakCols: THREE.Color[] = [];
+    const pos = new THREE.Vector3(), quat = new THREE.Quaternion(), scl = new THREE.Vector3();
+    signBuckets.forEach((bucket, k) => {
+      for (const m of bucket) {
+        m.decompose(pos, quat, scl);
+        const side = Math.sign(pos.x) || 1;
+        dummy.position.set(pos.x + side * 0.07, pos.y, pos.z); // 招牌与立面之间
+        dummy.rotation.set(0, side > 0 ? -Math.PI / 2 : Math.PI / 2, 0);
+        dummy.scale.set(1, 1, 1); dummy.updateMatrix();
+        haloMats.push(dummy.matrix.clone());
+        haloCols.push(new THREE.Color(signDefs[k].color));
+        dummy.position.set(side * 6.1, 0.1, pos.z); // 倒影条伸向路心
+        dummy.rotation.set(0, side > 0 ? -Math.PI / 2 : Math.PI / 2, 0);
+        dummy.updateMatrix();
+        streakMats.push(dummy.matrix.clone());
+        streakCols.push(new THREE.Color(signDefs[k].color));
+      }
+    });
+    const halos = new THREE.InstancedMesh(new THREE.PlaneGeometry(10.5, 3.6), signGlowMat, haloMats.length);
+    haloMats.forEach((m, i) => { halos.setMatrixAt(i, m); halos.setColorAt(i, haloCols[i]); });
+    halos.frustumCulled = false; halos.renderOrder = 3;
+    group.add(halos);
+    const streakGeo = new THREE.PlaneGeometry(4.8, 10.5); streakGeo.rotateX(-Math.PI / 2);
+    const streaks = new THREE.InstancedMesh(streakGeo, streakMat, streakMats.length);
+    streakMats.forEach((m, i) => { streaks.setMatrixAt(i, m); streaks.setColorAt(i, streakCols[i]); });
+    streaks.frustumCulled = false; streaks.renderOrder = 2;
+    group.add(streaks);
+  }
+  const neonTubeMat = new THREE.MeshBasicMaterial({ color: 0x888888, toneMapped: false });
+  {
+    const tubeMats: THREE.Matrix4[] = [], tubeCols: THREE.Color[] = [];
+    const tubeColors = ['#22d3ee', '#e879f9', '#fbbf24', '#4ade80', '#fb7185', '#60a5fa'];
+    let ti = 0;
+    for (const side of [-1, 1]) {
+      for (let i = 0; i <= 6; i++) { // 立面分段竖向灯管
+        dummy.position.set(side * 11.02, 6.4, -86 + i * 14);
+        dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix();
+        tubeMats.push(dummy.matrix.clone());
+        tubeCols.push(new THREE.Color(tubeColors[ti++ % tubeColors.length]));
+      }
+      for (let i = 0; i < 6; i++) { // 雨棚边缘横向灯带
+        dummy.position.set(side * 9.6, 2.94, -79 + i * 14); // 斜雨棚外缘灯带
+        dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix();
+        tubeMats.push(dummy.matrix.clone());
+        tubeCols.push(new THREE.Color(tubeColors[ti++ % tubeColors.length]));
+      }
+    }
+    // 竖管/横带共用单位盒，靠实例缩放区分（前 14 个竖、后 12 个横）
+    const tubes = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), neonTubeMat, tubeMats.length);
+    tubeMats.forEach((m, i) => {
+      const p = new THREE.Vector3().setFromMatrixPosition(m);
+      const vertical = i % 13 < 7;
+      dummy.position.copy(p);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(vertical ? 0.09 : 0.07, vertical ? 9.2 : 0.07, vertical ? 0.09 : 13.2);
+      dummy.updateMatrix();
+      tubes.setMatrixAt(i, dummy.matrix);
+      tubes.setColorAt(i, tubeCols[i]);
+    });
+    tubes.frustumCulled = false;
+    group.add(tubes);
+  }
+  const shopTex = darkInteriorTexture(5152); // 深色室内橱窗，消除夜晚纯白死块
+  const shopGlowMat = new THREE.MeshStandardMaterial({
+    map: shopTex, emissiveMap: shopTex, emissive: 0xffffff, emissiveIntensity: 0.22,
+    roughness: 0.16, metalness: 0.12, envMapIntensity: 1.15,
+  });
+  addInst(new THREE.PlaneGeometry(8.6, 3.1), shopGlowMat, shopGlowMats);
   const frameGeo = new THREE.BoxGeometry(1.62, 2.02, 0.1);
   const frames = new THREE.InstancedMesh(frameGeo, frameMat, winFrameMats.length);
   winFrameMats.forEach((m, i) => frames.setMatrixAt(i, m));
@@ -393,6 +483,13 @@ export function buildSampleStreet(city: City, assets: Assets | null): SampleStre
     addInstancedProp(group, assets.props.trash, trashP);
     addInstancedProp(group, assets.props.planter, planterP);
     addInstancedProp(group, assets.props.bench, benchP);
+    if (assets.cafeSet) { // 外部 GLB 桌椅套装 ×2（InstancedMesh 合并同材质）
+      addInstancedProp(group, assets.cafeSet, [
+        { targetH: 0.95, x: 10.12, y: 0.2, z: -19.5, ry: -Math.PI / 2 },
+        { targetH: 0.95, x: -10.12, y: 0.2, z: -47.5, ry: Math.PI / 2 },
+      ]);
+      city.props.push({ x: 10.12, z: -19.5, r: 0.85 }, { x: -10.12, z: -47.5, r: 0.85 });
+    }
     // 样板行道树：Poly Haven 写实树减面 GLB（CC0），实例化沿街摆放
     if (assets.tree) {
       // 叶卡材质提亮：原贴图偏暗+alphaTest 0.45 显得黑团/碎片；降 alphaTest 让冠更满，
@@ -430,17 +527,224 @@ export function buildSampleStreet(city: City, assets: Assets | null): SampleStre
       addInstancedProp(group, assets.tree, treeP);
     }
   }
+  // ---------- 欧式街道元素（参考图原创组合）：斜雨棚/外摆/花箱/防撞柱/球灯/餐车/水果摊/自行车/壁灯 ----------
+  // 全部静态合并为少数网格（顶点色），只加 7 个 Draw Call，守性能预算。
+  const globeMat = new THREE.MeshStandardMaterial({
+    color: 0xfff6e0, emissive: 0xffd9a0, emissiveIntensity: 0.35, roughness: 0.35,
+  });
+  {
+    type Part = THREE.BufferGeometry;
+    const colored: Part[] = [];   // 顶点色合并（外摆/餐车/摊位/自行车）
+    const darkMetal: Part[] = []; // 深绿黑金属（防撞柱/球灯杆/壁灯架）
+    const awnings: Part[] = [];   // 深青斜雨棚
+    const addPart = (list: Part[], geo: THREE.BufferGeometry, color: number,
+      x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => {
+      const g = geo.index ? geo.toNonIndexed() : geo;
+      for (const name of Object.keys(g.attributes)) {
+        if (!['position', 'normal', 'uv'].includes(name)) g.deleteAttribute(name);
+      }
+      if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+      const c = new THREE.Color(color);
+      const cols = new Float32Array(g.attributes.position.count * 3);
+      for (let i = 0; i < g.attributes.position.count; i++) { cols[i * 3] = c.r; cols[i * 3 + 1] = c.g; cols[i * 3 + 2] = c.b; }
+      g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+      g.applyMatrix4(new THREE.Matrix4().compose(
+        new THREE.Vector3(x, y, z),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)),
+        new THREE.Vector3(sx, sy, sz),
+      ));
+      list.push(g);
+    };
+    const tube = (list: Part[], color: number, a: THREE.Vector3, b: THREE.Vector3, r: number) => {
+      const dir = b.clone().sub(a);
+      const len = dir.length();
+      const geo = new THREE.CylinderGeometry(r, r, len, 6);
+      const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+      const g = geo.index ? geo.toNonIndexed() : geo;
+      const c = new THREE.Color(color);
+      const cols = new Float32Array(g.attributes.position.count * 3);
+      for (let i = 0; i < g.attributes.position.count; i++) { cols[i * 3] = c.r; cols[i * 3 + 1] = c.g; cols[i * 3 + 2] = c.b; }
+      g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+      g.applyMatrix4(new THREE.Matrix4().compose(a.clone().add(b).multiplyScalar(0.5), quat, new THREE.Vector3(1, 1, 1)));
+      list.push(g);
+    };
+    const segCenters = [-79, -65, -51, -37, -23, -9];
+    const shrubMats: THREE.Matrix4[] = [];
+    const globeMats: THREE.Matrix4[] = [];
+    const fruitSpots: Array<[number, number, number, number]> = []; // x,y,z,color
+
+    for (const side of [-1, 1]) {
+      // 深色斜雨棚（参考图布棚：外低内高 + 前沿垂边）
+      for (const zc of segCenters) {
+        addPart(awnings, new THREE.BoxGeometry(2.0, 0.07, 12.6), side > 0 ? 0x274b4a : 0x2e3d4d,
+          side * 10.42, 3.32, zc, 0, 0, side * 0.42);
+        addPart(awnings, new THREE.BoxGeometry(0.06, 0.34, 12.6), side > 0 ? 0x1f3d3c : 0x24313f,
+          side * 9.52, 2.82, zc);
+      }
+      // 咖啡外摆：圆桌 + 藤椅 + 木花箱（锥形绿植单独实例化）
+      segCenters.forEach((zc, i) => {
+        const tz = zc + (i % 2 === 0 ? -3.9 : 3.9);
+        const tx = side * 10.32;
+        addPart(colored, new THREE.CylinderGeometry(0.44, 0.44, 0.05, 12), 0xe8e2d4, tx, 0.92, tz); // 大理石桌面
+        addPart(colored, new THREE.CylinderGeometry(0.035, 0.035, 0.7, 7), 0x2b2f36, tx, 0.55, tz);
+        addPart(colored, new THREE.CylinderGeometry(0.26, 0.3, 0.05, 10), 0x2b2f36, tx, 0.23, tz);
+        for (const cz of [tz - 0.68, tz + 0.68]) { // 藤椅（座面+靠背+椅腿墩）
+          addPart(colored, new THREE.BoxGeometry(0.46, 0.06, 0.44), 0xb08a5e, tx, 0.66, cz);
+          addPart(colored, new THREE.BoxGeometry(0.46, 0.52, 0.06), 0xa37c50, tx, 0.95, cz + Math.sign(cz - tz) * 0.24, Math.sign(cz - tz) * 0.16);
+          addPart(colored, new THREE.BoxGeometry(0.4, 0.44, 0.38), 0x8a6a48, tx, 0.42, cz);
+        }
+        const px = side * 10.78; // 木花箱靠立面
+        addPart(colored, new THREE.BoxGeometry(0.52, 0.46, 1.5), 0x9a6b42, px, 0.43, tz);
+        addPart(colored, new THREE.BoxGeometry(0.58, 0.07, 1.56), 0x7d5533, px, 0.68, tz);
+        for (const oz of [-0.45, 0, 0.45]) {
+          dummy.position.set(px, 1.12, tz + oz);
+          dummy.rotation.set(0, oz * 3, 0); dummy.scale.set(0.36, 0.85, 0.36); dummy.updateMatrix();
+          shrubMats.push(dummy.matrix.clone());
+        }
+        city.props.push({ x: tx, z: tz, r: 0.58 });
+      });
+      // 防撞柱（路缘一排，深绿铸铁 + 圆头）
+      for (let z = -84; z <= -8; z += 7.6) {
+        addPart(darkMetal, new THREE.CylinderGeometry(0.055, 0.075, 0.78, 8), 0x1e2b26, side * 8.38, 0.59, z);
+        addPart(darkMetal, new THREE.SphereGeometry(0.085, 8, 6), 0x24352d, side * 8.38, 1.0, z);
+        addPart(darkMetal, new THREE.CylinderGeometry(0.13, 0.16, 0.1, 8), 0x1a2620, side * 8.38, 0.25, z);
+        city.props.push({ x: side * 8.38, z, r: 0.2 });
+      }
+      // 复古球形路灯（双球横臂，参考图欧式灯）
+      for (const z of [-66, -38, -10]) {
+        const lx = side * 8.62;
+        addPart(darkMetal, new THREE.CylinderGeometry(0.05, 0.09, 4.3, 8), 0x232a30, lx, 2.35, z);
+        addPart(darkMetal, new THREE.CylinderGeometry(0.2, 0.28, 0.5, 8), 0x1c2228, lx, 0.45, z);
+        addPart(darkMetal, new THREE.BoxGeometry(0.06, 0.06, 1.15), 0x232a30, lx, 4.42, z);
+        for (const oz of [-0.52, 0.52]) {
+          dummy.position.set(lx, 4.62, z + oz);
+          dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(0.21); dummy.updateMatrix();
+          globeMats.push(dummy.matrix.clone());
+          glowPos.push(lx, 4.62, z + oz);
+        }
+        city.props.push({ x: lx, z, r: 0.24 });
+      }
+      // 立面壁灯（参考图石材墙面灯笼）
+      for (let i = 0; i <= 6; i++) {
+        const z = -86 + i * 14;
+        addPart(darkMetal, new THREE.BoxGeometry(0.34, 0.05, 0.05), 0x232a30, side * 11.02, 4.06, z);
+        addPart(darkMetal, new THREE.ConeGeometry(0.16, 0.14, 8), 0x2b333b, side * 10.86, 4.02, z);
+        dummy.position.set(side * 10.86, 3.84, z);
+        dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(0.11); dummy.updateMatrix();
+        globeMats.push(dummy.matrix.clone());
+      }
+    }
+
+    // 餐车（东侧，参考图拖车小吃车：车身/窗口/棚顶/轮子/菜单牌）
+    {
+      const cx = 10.3, cz = -58;
+      addPart(colored, new THREE.BoxGeometry(1.25, 1.25, 3.1), 0x4a3b30, cx, 1.05, cz);
+      addPart(colored, new THREE.BoxGeometry(1.35, 0.1, 3.3), 0x2e2620, cx, 1.72, cz);
+      addPart(colored, new THREE.BoxGeometry(0.08, 0.72, 2.2), 0x1c1a18, cx - 0.66, 1.28, cz); // 出餐窗口暗面
+      addPart(colored, new THREE.BoxGeometry(0.5, 0.06, 2.4), 0x8a6a48, cx - 0.82, 0.98, cz); // 窗台板
+      addPart(colored, new THREE.BoxGeometry(1.5, 0.07, 3.4), 0x6b2f35, cx - 0.12, 2.14, cz, 0, 0, 0.18); // 斜棚顶
+      for (const oz of [-1.05, 1.05]) {
+        addPart(colored, new THREE.CylinderGeometry(0.34, 0.34, 0.12, 12), 0x1a1c20, cx - 0.45, 0.54, cz + oz, 0, 0, Math.PI / 2);
+        addPart(colored, new THREE.CylinderGeometry(0.15, 0.15, 0.14, 9), 0x9aa1a9, cx - 0.45, 0.54, cz + oz, 0, 0, Math.PI / 2);
+      }
+      for (let i = 0; i < 9; i++) { // 窗台食物/瓶罐
+        fruitSpots.push([cx - 0.82, 1.1, cz - 1 + i * 0.25, [0xf59e0b, 0xdc2626, 0x65a30d, 0xfacc15][i % 4]]);
+      }
+      city.colliders.push({ minX: 9.55, maxX: 11.1, minZ: cz - 1.75, maxZ: cz + 1.75 });
+    }
+    // 水果摊/报刊亭（西侧，深绿亭 + 三层水果架，参考图）
+    {
+      const cx = -10.32, cz = -44;
+      addPart(colored, new THREE.BoxGeometry(1.3, 2.3, 3.0), 0x2f4a38, cx, 1.35, cz);
+      addPart(colored, new THREE.BoxGeometry(1.7, 0.12, 3.5), 0x243d2e, cx + 0.1, 2.62, cz, 0, 0, -0.1); // 亭顶
+      addPart(colored, new THREE.BoxGeometry(0.06, 1.5, 2.4), 0x9fc4d8, cx + 0.67, 1.5, cz); // 玻璃面
+      for (let tier = 0; tier < 3; tier++) { // 阶梯水果架
+        const sx = cx + 0.95 + tier * 0.02, sy = 0.62 + tier * 0.52;
+        addPart(colored, new THREE.BoxGeometry(0.62 - tier * 0.1, 0.07, 2.3), 0x5d7a52, sx, sy, cz);
+        for (let i = 0; i < 8; i++) {
+          fruitSpots.push([sx + (i % 2) * 0.16 - 0.08, sy + 0.16, cz - 0.95 + i * 0.27,
+            [0xdc2626, 0xf97316, 0xfacc15, 0x84cc16][(i + tier) % 4]]);
+        }
+      }
+      city.colliders.push({ minX: -11.1, maxX: -9.35, minZ: cz - 1.7, maxZ: cz + 1.7 });
+    }
+    // 自行车（靠路灯/防撞柱停放，参考图）
+    const bikeSpots: Array<[number, number, number, number]> = [
+      [8.58, -64.6, 0.12, 0x2563eb], [-8.58, -36.4, -0.1, 0x0f766e],
+      [8.58, -18.6, 0.08, 0xb91c1c], [-8.58, -72.4, -0.14, 0x334155],
+    ];
+    for (const [bx, bz, lean, color] of bikeSpots) {
+      const dir = Math.sign(bx);
+      const w1 = new THREE.Vector3(bx, 0.54, bz - 0.52), w2 = new THREE.Vector3(bx, 0.54, bz + 0.52);
+      for (const w of [w1, w2]) {
+        addPart(colored, new THREE.TorusGeometry(0.34, 0.024, 6, 16), 0x1c1f24, w.x, w.y, w.z, 0, Math.PI / 2, lean);
+      }
+      const seat = new THREE.Vector3(bx + dir * 0.05, 1.06, bz - 0.3);
+      const bar = new THREE.Vector3(bx + dir * 0.05, 1.08, bz + 0.42);
+      const crank = new THREE.Vector3(bx, 0.52, bz - 0.02);
+      tube(colored, color, w1, seat, 0.028);
+      tube(colored, color, seat, bar, 0.028);
+      tube(colored, color, bar, w2, 0.028);
+      tube(colored, color, crank, seat, 0.028);
+      tube(colored, color, crank, bar, 0.028);
+      tube(colored, color, crank, w1, 0.022);
+      addPart(colored, new THREE.BoxGeometry(0.09, 0.05, 0.3), 0x2b2118, seat.x, seat.y + 0.05, seat.z); // 车座
+      addPart(colored, new THREE.BoxGeometry(0.44, 0.04, 0.05), 0x3a4048, bar.x, bar.y + 0.04, bar.z); // 车把
+      city.props.push({ x: bx, z: bz, r: 0.42 });
+    }
+
+    const addMerged = (parts: Part[], mat: THREE.Material) => {
+      if (!parts.length) return;
+      const mesh = new THREE.Mesh(mergeGeometries(parts)!, mat);
+      mesh.castShadow = false; mesh.receiveShadow = true; mesh.frustumCulled = false; // 小件不投阴影，省 shadow pass
+      group.add(mesh);
+    };
+    addMerged(awnings, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.02, envMapIntensity: 0.35, side: THREE.DoubleSide }));
+    addMerged(colored, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.18, envMapIntensity: 0.65 }));
+    addMerged(darkMetal, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.72, envMapIntensity: 0.9 }));
+    // 锥形绿植（花箱）
+    const shrubGeo = new THREE.IcosahedronGeometry(1, 0);
+    const shrubs = new THREE.InstancedMesh(shrubGeo,
+      new THREE.MeshStandardMaterial({ color: 0x3f6b34, roughness: 0.95, emissive: 0x1e3a16, emissiveIntensity: 0.55 }), shrubMats.length);
+    shrubMats.forEach((m, i) => shrubs.setMatrixAt(i, m));
+    shrubs.frustumCulled = false; shrubs.castShadow = false;
+    group.add(shrubs);
+    // 球灯/壁灯发光球
+    const globes = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8), globeMat, globeMats.length);
+    globeMats.forEach((m, i) => globes.setMatrixAt(i, m));
+    globes.frustumCulled = false;
+    group.add(globes);
+    // 水果/食物小球（实例化变色）
+    const fruits = new THREE.InstancedMesh(new THREE.SphereGeometry(0.085, 7, 6),
+      new THREE.MeshStandardMaterial({ roughness: 0.45, envMapIntensity: 0.7 }), fruitSpots.length);
+    fruitSpots.forEach(([x, y, z, c], i) => {
+      dummy.position.set(x, y, z); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(1); dummy.updateMatrix();
+      fruits.setMatrixAt(i, dummy.matrix);
+      fruits.setColorAt(i, new THREE.Color(c));
+    });
+    fruits.frustumCulled = false;
+    group.add(fruits);
+    // 餐车菜单立牌
+    const menuTex = signTexture('夜市小吃', '#fb7185', 'STREET FOOD');
+    const menu = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.47),
+      new THREE.MeshStandardMaterial({ map: menuTex, emissiveMap: menuTex, emissive: 0xffffff, emissiveIntensity: 0.5, roughness: 0.6, side: THREE.DoubleSide }));
+    menu.position.set(9.55, 1.95, -58);
+    menu.rotation.y = -Math.PI / 2;
+    group.add(menu);
+    city.signMats.push(menu.material as THREE.MeshStandardMaterial);
+  }
   const glowGeo = new THREE.BufferGeometry();
   glowGeo.setAttribute('position', new THREE.Float32BufferAttribute(glowPos, 3));
   const lampGlowMat = new THREE.PointsMaterial({
-    color: 0xffc98a, size: 5.2, sizeAttenuation: true, transparent: true, opacity: 0,
+    map: glowTexture(), // 必须带柔光贴图，否则 Points 是纯白方块（夜景白块根因）
+    color: 0xffc98a, size: 4.2, sizeAttenuation: true, transparent: true, opacity: 0,
     depthWrite: false, blending: THREE.AdditiveBlending,
   });
   const glow = new THREE.Points(glowGeo, lampGlowMat);
   glow.frustumCulled = false;
   group.add(glow);
 
-  return { group, glassMat, lampGlowMat, roadMat };
+  return { group, glassMat, lampGlowMat, roadMat, paveMat, signGlowMat, streakMat, neonTubeMat, globeMat, shopGlowMat };
 }
 
 export interface GlbCarVisual {

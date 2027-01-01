@@ -104,4 +104,44 @@ ArrayBuffer/Blob URL，不走网络请求）。`public/assets/` 二进制仅本�
 | puppeteer-core（仅冒烟/审计测试） | npm devDependency | Apache-2.0 |
 | @gltf-transform/* + meshoptimizer（离线减面管线 scripts/optimize-assets.mjs） | npm devDependency | MIT |
 
-<!-- manual test deploy trigger 2026-12-31 -->
+## 风格化赛博/雨夜霓虹（模块一：光照与材质管线）
+
+美术路线已定为风格化赛博/雨夜霓虹（暗色湿滑地面、雾、辉光、强对比霓虹），
+单次只改一个模块。模块一完成：
+
+- 程序 PBR 管线（`src/textures.ts`）：路面/人行道/街区地面/建筑立面（石材/
+  玻璃幕墙/砖）/裙楼/斑马线均由 Canvas 同步生成 Albedo + Normal（高度图
+  Sobel 求导）+ Roughness（湿滑区域遮罩：水渍低粗糙度镜面、干区粗糙，
+  雨天标量整体再降）+ Emissive（亮窗/招牌/橱窗）。斑马线为 alpha 磨损
+  剥落露出沥青 + 轮胎污渍带，不再整块发灰。样板街外部 PBR 表面叠加程序
+  湿滑粗糙度遮罩。
+- 视觉锚点：招牌辉光片 + 湿地面纵向倒影条（模拟 Bloom，零后处理）、
+  街角霓虹图腾、主路口护栏/信号灯辉光、交通锥/油桶/木箱；样板街融入
+  欧式街道元素（原创组合，不照抄参考图）：深色斜雨棚、咖啡外摆桌椅、
+  木花箱锥形绿植、防撞柱、复古双球路灯、立面壁灯、餐车、水果摊/报刊亭、
+  自行车，玻璃反射加强。白天石材/玻璃/绿植，夜晚霓虹雨夜。
+- 资产接入：`src/assets-pool.ts` 统一 glTF/GLB 加载器 + 缓存池，预留
+  `registerGlbSource(name, url)` 外部资产注册；多处摆放走
+  `addInstancedProp` 实例化（同材质合并 → 每材质一个 InstancedMesh），
+  禁止逐个 clone 增加 Draw Calls。外部资产只用免费授权清晰的并记入本文件。
+- UI：按钮文字 flex 居中、长标签换行、提示条限宽，修复「跑」按钮与
+  文字重叠（验收脚本量矩形两两不交叠）。
+
+### 性能止血 + 店面/树冠/破重复 + 资产管线实接入（2027-01-01）
+
+- 性能：阴影贴图按需更新（太阳/玩家吸附格变化才重绘，1024/1536 受控）、
+  逐像素点光源 6→3 盏霓虹 + 室内光远离关闭 + 白天关光源、透明辉光/倒影层
+  白天整层隐藏、每帧分配复用、DPR 自适应（已有）。无头 SwiftShader 帧率
+  不代表真机（真机此前 61fps）；同机位 draws/tris 见验收截图 HUD。
+- 夜景白块根因：样板街路灯辉光 Points 缺柔光贴图成纯白方块，已修复；
+  招牌/橱窗 emissive 克制、深色室内橱窗、夜空深蓝紫 + 指数雾。
+- 一楼店面三模块交替：A 卷帘门（闭/半开/大半开）/ B 内凹玻璃深色橱窗 /
+  C 实墙管道海报 + 凸出灯箱，统一进深边框 + 斜遮阳棚两色错开。
+- 树冠：多片交叉 Alpha 镂空叶片卡（alphaTest 0.42）+ 枝干，8 三角/棵。
+- 楼体破重复：竖向横幅招牌（实例色）+ 墙面空调补密 + 排水管/阳台（已有）。
+- 新外部资产实接入：outdoor_table_chair_set_01（户外桌椅套装，Poly Haven
+  https://polyhaven.com/a/outdoor_table_chair_set_01，CC0）9,828→4,998 三角、
+  贴图 1k→512 WebP、meshopt，base64 内嵌，2 套 InstancedMesh 放置样板街。
+- 后处理：UnrealBloom 半分辨率、阈值 0.9、强度 0.38，默认关（辉光片模拟），
+  帧率充足自动开、掉帧/省电自动关，`__NEON__.setBloom(bool|null)` 可强制；
+  ACES Filmic + FogExp2 指数雾 + 湿滑地面反射（粗糙度遮罩）。

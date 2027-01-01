@@ -1,9 +1,13 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import './style.css';
 import { buildCity, resolveCollisions, resolvePropCollisions, ROAD_LINES, BLOCK_CENTERS, WORLD_R, type City } from './city';
 import { animatePerson, makeCar, makePerson, sharedHeadlightMat, sharedTaillightMat, spinWheels, type Car, type Person } from './characters';
-import { seededRng } from './textures';
+import { glowTexture, seededRng } from './textures';
 import { AnimatedCharacter, buildSampleStreet, loadAssets, makeRealCar, type SampleStreet } from './sample';
 import { textureUrl } from './assets-data';
 import { Action, Condition, Selector, Sequence, describeTree, type BtNode } from './ai';
@@ -46,17 +50,34 @@ async function init(): Promise<void> {
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.info.autoReset = false; // Bloom 多 pass 时累计真实 draws/tris
+  renderer.shadowMap.autoUpdate = false; // 按需更新：太阳/玩家吸附格变化才重绘，省每帧全城 shadow pass
+  renderer.shadowMap.needsUpdate = true;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.06;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xf2a56b);
-  scene.fog = new THREE.Fog(0xf2a56b, 90, 420);
+  scene.fog = new THREE.FogExp2(0xf2a56b, 0.0016); // 指数雾：远景体积感，密度随夜/雨动态
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   (scene as unknown as { environmentIntensity: number }).environmentIntensity = 0.45;
 
   const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.3, 1100); // 近平面 0.3 减轻贴花闪烁
+
+  // 后处理 Bloom（移动端可控）：半分辨率 + 高阈值只辉光霓虹/灯，自动降级可关。
+  // 默认关（辉光片/倒影条模拟）；画质·高 或帧率充足的夜晚自动开，掉帧自动关。
+  const composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  const bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(Math.max(2, window.innerWidth / 2), Math.max(2, window.innerHeight / 2)),
+    0.38, 0.4, 0.9, // strength / radius / threshold（只让霓虹招牌/灯辉光，防白块）
+  );
+  composer.addPass(bloomPass);
+  composer.addPass(new OutputPass());
+  let bloomOn = false;
+  let bloomForced: boolean | null = null; // 验收/用户强制开关
+  const setBloom = (on: boolean) => { bloomOn = on; };
 
   // 天空渐变穹顶（地平线暖色 -> 天顶深蓝，随昼夜更新 uniform）
   const skyUniforms = {
@@ -85,7 +106,7 @@ async function init(): Promise<void> {
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xffe3b3, 2.4);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(isSmallScreen ? 1024 : 2048, isSmallScreen ? 1024 : 2048);
+  sun.shadow.mapSize.set(isSmallScreen ? 1024 : 1536, isSmallScreen ? 1024 : 1536); // 阴影贴图分辨率受控
   sun.shadow.camera.left = -55; sun.shadow.camera.right = 55;
   sun.shadow.camera.top = 55; sun.shadow.camera.bottom = -55;
   sun.shadow.camera.near = 10; sun.shadow.camera.far = 340;
@@ -98,7 +119,7 @@ async function init(): Promise<void> {
   scene.add(city.group);
   console.info('[NEON CITY] city stats', city.stats);
 
-  const neonLights = city.neonSpots.map((s) => {
+  const neonLights = city.neonSpots.slice(0, 3).map((s) => { // 逐像素点光源只留 3 盏关键霓虹，其余靠 emissive/辉光片
     const l = new THREE.PointLight(s.color, 0, 26, 2);
     l.position.copy(s.pos);
     scene.add(l);
@@ -133,7 +154,8 @@ async function init(): Promise<void> {
   const rainGeo = new THREE.BufferGeometry();
   rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
   const rain = new THREE.Points(rainGeo, new THREE.PointsMaterial({
-    color: 0xa9c6e8, size: 0.16, transparent: true, opacity: 0.55, depthWrite: false,
+    map: glowTexture(), // 柔边雨点，避免方块雨丝
+    color: 0xbdd5f2, size: 0.19, transparent: true, opacity: 0.6, depthWrite: false,
   }));
   rain.visible = false;
   rain.frustumCulled = false;
@@ -720,7 +742,7 @@ async function init(): Promise<void> {
     quality = quality === 'auto' ? 'high' : quality === 'high' ? 'eco' : 'auto';
     $('btn-quality').textContent = quality === 'auto' ? '画质·自动' : quality === 'high' ? '画质·高' : '画质·省电';
     if (quality === 'high') { pixelRatioCap = Math.min(window.devicePixelRatio || 1, 1.75); sun.castShadow = true; }
-    if (quality === 'eco') { pixelRatioCap = 1; sun.castShadow = false; }
+    if (quality === 'eco') { pixelRatioCap = 1; sun.castShadow = false; setBloom(false); }
     renderer.setPixelRatio(pixelRatioCap);
   });
 
@@ -729,6 +751,7 @@ async function init(): Promise<void> {
     camera.fov = camera.aspect < 0.8 ? 72 : 60; // 竖屏加宽视野，绝不空白
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
+    composer.setSize(window.innerWidth, window.innerHeight);
     $('rotate-tip').classList.toggle('hidden', window.innerWidth >= window.innerHeight);
   }
   window.addEventListener('resize', onResize);
@@ -737,9 +760,11 @@ async function init(): Promise<void> {
   // ---------- 昼夜 / 天气 ----------
   const skyDay = new THREE.Color(0x8fc3e8);
   const skySunset = new THREE.Color(0xf2a56b);
-  const skyNight = new THREE.Color(0x0a0f1e);
+  const skyNight = new THREE.Color(0x0e1630); // 夜空深蓝紫，不纯黑
   const skyTmp = new THREE.Color();
   const focus = new THREE.Vector3();
+  const tmpColorA = new THREE.Color(), tmpColorB = new THREE.Color(), tmpSunDir = new THREE.Vector3();
+  let lastShadowKey = '';
 
   function updateEnvironment(dt: number): void {
     timeH = (timeH + dt / 75) % 24; // 75 秒走 1 小时，自动昼夜循环
@@ -759,62 +784,85 @@ async function init(): Promise<void> {
     const nightF = 1 - dayF;
 
     skyTmp.copy(skyNight).lerp(skyDay, dayF).lerp(skySunset, sunsetF * 0.55);
-    if (raining) skyTmp.lerp(new THREE.Color(0x5b6b7d), 0.45 * dayF + 0.15);
+    if (raining) skyTmp.lerp(tmpColorA.set(0x5b6b7d), 0.45 * dayF + 0.15);
     (scene.background as THREE.Color).copy(skyTmp);
     skyUniforms.horizonColor.value.copy(skyTmp);
-    skyUniforms.topColor.value.copy(skyTmp).lerp(new THREE.Color(0x1d3a5f), 0.35 + dayF * 0.45);
+    skyUniforms.topColor.value.copy(skyTmp).lerp(tmpColorA.set(0x24365e), 0.3 + dayF * 0.45); // 夜空顶不纯黑，修黑洞
     skyDome.position.copy(camera.position);
-    (scene.fog as THREE.Fog).color.copy(skyTmp);
-    (scene.fog as THREE.Fog).near = THREE.MathUtils.lerp(95, 34, wet);
-    (scene.fog as THREE.Fog).far = THREE.MathUtils.lerp(560, 240, wet); // 扩图后远景可见新区天际线
+    (scene.fog as THREE.FogExp2).color.copy(skyTmp).lerp(tmpColorA.set(0x2a1e4a), nightF * 0.38); // 夜雾带紫，霓虹更跳
+    (scene.fog as THREE.FogExp2).density = THREE.MathUtils.lerp(0.0015, 0.0046, Math.max(wet, nightF * 0.5)); // 雨夜指数雾体积感
 
     focus.copy(mode === 'drive' ? currentCar.group.position : playerPos);
-    const sunDir = new THREE.Vector3(Math.cos(sunAngle), Math.max(elev, -0.4), 0.45).normalize();
+    const sunDir = tmpSunDir.set(Math.cos(sunAngle), Math.max(elev, -0.4), 0.45).normalize();
     // 阴影相机跟随玩家（吸附到 4m 网格减少抖动），范围受控
     const snapX = Math.round(focus.x / 4) * 4;
     const snapZ = Math.round(focus.z / 4) * 4;
     sun.position.set(snapX + sunDir.x * 170, Math.max(26, sunDir.y * 170), snapZ + sunDir.z * 170);
     sun.target.position.set(snapX, 0, snapZ);
-    sun.intensity = 2.6 * dayF * (1 - wet * 0.45);
-    sun.color.setHSL(0.1, 0.75 * sunsetF + 0.12, 0.72);
-    hemi.intensity = (0.22 + 0.62 * dayF) * (1 - wet * 0.25);
-    hemi.color.copy(skyTmp).lerp(new THREE.Color(0xffffff), 0.35);
-    renderer.toneMappingExposure = 1.02 + dayF * 0.08;
+    const shadowKey = `${snapX},${snapZ},${Math.round(timeH * 4)},${sun.castShadow}`;
+    if (shadowKey !== lastShadowKey) { lastShadowKey = shadowKey; renderer.shadowMap.needsUpdate = true; }
+    sun.intensity = 2.6 * dayF * (1 - wet * 0.45) + nightF * 0.22; // 夜里留一层冷月光勾轮廓
+    if (nightF > 0.6) sun.color.set(0x8fb4e8); else sun.color.setHSL(0.1, 0.75 * sunsetF + 0.12, 0.72);
+    hemi.intensity = (0.24 + 0.6 * dayF) * (1 - wet * 0.22); // 夜里环境光托底，远景楼不纯黑
+    hemi.color.copy(skyTmp).lerp(tmpColorB.set(0xffffff), 0.35);
+    hemi.groundColor.set(0x241e3d).lerp(tmpColorA.set(0x4a4038), dayF); // 夜里地面反紫蓝霓虹
+    renderer.toneMappingExposure = 1.04 + dayF * 0.06 + nightF * wet * 0.05;
 
-    for (const m of city.facadeMats) m.emissiveIntensity = 0.04 + nightF * 1.05;
-    for (const m of city.signMats) m.emissiveIntensity = 0.4 + nightF * 1.7;
-    city.shopMat.emissiveIntensity = 0.22 + nightF * 0.95;
-    city.lampHeadMat.emissiveIntensity = 0.06 + nightF * 2.4;
-    city.lampGlowMat.opacity = nightF * 0.8;
-    city.streakMat.opacity = nightF * 0.32 + wet * 0.3;
-    for (const l of neonLights) l.intensity = nightF * 95;
+    for (const m of city.facadeMats) m.emissiveIntensity = 0.04 + nightF * 1.2;
+    for (const m of city.signMats) m.emissiveIntensity = 0.38 + nightF * 1.25; // 克制：招牌文字/底色可读，不纯白死块
+    city.shopMat.emissiveIntensity = 0.16 + nightF * 0.5; // 深色橱窗夜里微亮
+    city.lampHeadMat.emissiveIntensity = 0.06 + nightF * 2.6;
+    city.lampGlowMat.opacity = nightF * (0.55 + wet * 0.2);
+    city.signGlowMat.opacity = 0.03 + nightF * (0.13 + wet * 0.09); // 辉光片模拟 Bloom（克制防白方块）
+    city.neonTubeMat.color.setScalar(0.32 + nightF * 1.5);
+    city.streakMat.opacity = Math.min(1, nightF * (0.42 + wet * 0.75) + wet * 0.1); // 湿地面霓虹倒影
+    for (const l of neonLights) { l.visible = nightF > 0.04; l.intensity = nightF * (95 + wet * 70); } // 白天关逐像素光源
     starMat.opacity = nightF * 0.9;
+    // 透明 overdraw 止血：白天整层隐藏辉光/倒影/星空，不参与绘制
+    const glowOn = nightF > 0.04 || wet > 0.25;
+    city.signGlowMat.visible = glowOn; city.streakMat.visible = glowOn;
+    city.lampGlowMat.visible = nightF > 0.04;
+    sample.signGlowMat.visible = glowOn; sample.streakMat.visible = glowOn;
+    sample.lampGlowMat.visible = nightF > 0.04;
+    sample.shopGlowMat.emissiveIntensity = 0.14 + nightF * 0.42;
     sharedHeadlightMat.emissiveIntensity = 0.25 + nightF * 2.6;
     sharedTaillightMat.emissiveIntensity = 0.35 + nightF * 1.6;
     headlight.intensity = (nightF > 0.25 || raining) && mode === 'drive' ? 260 : 0;
     beamMat.opacity = mode === 'drive' ? Math.max(0, nightF - 0.15) * 0.16 + wet * 0.04 : 0;
     headBeam.visible = beamMat.opacity > 0.01;
 
-    // 湿地面：粗糙度下降 + 环境反射增强 = 雨后反光感
-    city.roadMat.roughness = THREE.MathUtils.lerp(0.62, 0.16, wet);
-    city.roadMat.envMapIntensity = THREE.MathUtils.lerp(0.7, 1.9, wet);
-    city.groundMat.roughness = THREE.MathUtils.lerp(0.92, 0.42, wet);
-    city.puddleMat.opacity = wet * 0.62;
-    sample.glassMat.emissiveIntensity = 0.04 + nightF * 0.85;
-    sample.lampGlowMat.opacity = nightF * 0.85;
-    sample.roadMat.roughness = THREE.MathUtils.lerp(1, 0.32, wet);
-    sample.roadMat.envMapIntensity = THREE.MathUtils.lerp(0.75, 2.0, wet);
+    // 湿地面 PBR：粗糙度遮罩图（水渍低值）× 标量随雨整体下降 + 环境反射增强
+    city.roadMat.roughness = THREE.MathUtils.lerp(1, 0.42, wet);
+    city.roadMat.envMapIntensity = THREE.MathUtils.lerp(0.85, 2.3, wet);
+    city.sidewalkMat.roughness = THREE.MathUtils.lerp(1, 0.55, wet);
+    city.sidewalkMat.envMapIntensity = THREE.MathUtils.lerp(0.5, 1.5, wet);
+    city.zebraMat.roughness = THREE.MathUtils.lerp(1, 0.5, wet);
+    city.zebraMat.envMapIntensity = THREE.MathUtils.lerp(0.8, 1.9, wet);
+    city.groundMat.roughness = THREE.MathUtils.lerp(1, 0.55, wet);
+    city.puddleMat.opacity = 0.05 + wet * 0.6; // 晴天微残留、雨天连片镜面
+    sample.glassMat.emissiveIntensity = 0.04 + nightF * 0.95;
+    sample.lampGlowMat.opacity = nightF * (0.55 + wet * 0.18);
+    sample.signGlowMat.opacity = 0.04 + nightF * (0.16 + wet * 0.1);
+    sample.streakMat.opacity = Math.min(1, nightF * (0.48 + wet * 0.8) + wet * 0.1);
+    sample.neonTubeMat.color.setScalar(0.32 + nightF * 1.6);
+    sample.globeMat.emissiveIntensity = 0.3 + nightF * 2.3; // 复古球灯/壁灯夜里亮起
+    sample.roadMat.roughness = THREE.MathUtils.lerp(1, 0.4, wet);
+    sample.roadMat.envMapIntensity = THREE.MathUtils.lerp(0.85, 2.4, wet);
+    sample.paveMat.roughness = THREE.MathUtils.lerp(1, 0.58, wet);
+    sample.paveMat.envMapIntensity = THREE.MathUtils.lerp(0.5, 1.6, wet);
 
     // 信号灯：12 秒周期，南北/东西交替（黄灯过渡）
     const phase = elapsed % 12;
     const setLights = (mats: THREE.MeshStandardMaterial[], state: number) => {
-      mats.forEach((m, i) => { m.emissiveIntensity = i === state ? 2.6 : 0.08; });
+      mats.forEach((m, i) => { m.emissiveIntensity = i === state ? 2.8 : 0.08; });
     };
-    if (phase < 5) { setLights(city.trafficMats.ns, 2); setLights(city.trafficMats.ew, 0); }
-    else if (phase < 6) { setLights(city.trafficMats.ns, 1); setLights(city.trafficMats.ew, 0); }
-    else if (phase < 11) { setLights(city.trafficMats.ns, 0); setLights(city.trafficMats.ew, 2); }
-    else { setLights(city.trafficMats.ns, 0); setLights(city.trafficMats.ew, 1); }
 
+    if (phase < 5) { setLights(city.trafficMats.ns, 2); setLights(city.trafficMats.ew, 0); city.setTrafficGlow(2, 0, nightF * (0.6 + wet * 0.4)); }
+    else if (phase < 6) { setLights(city.trafficMats.ns, 1); setLights(city.trafficMats.ew, 0); city.setTrafficGlow(1, 0, nightF * (0.6 + wet * 0.4)); }
+    else if (phase < 11) { setLights(city.trafficMats.ns, 0); setLights(city.trafficMats.ew, 2); city.setTrafficGlow(0, 2, nightF * (0.6 + wet * 0.4)); }
+    else { setLights(city.trafficMats.ns, 0); setLights(city.trafficMats.ew, 1); city.setTrafficGlow(0, 1, nightF * (0.6 + wet * 0.4)); }
+
+    for (const r of interiors.rooms) r.light.visible = !!insideRoom || playerPos.distanceTo(r.doorPos) < 26;
     rain.visible = raining && !insideRoom; // 室内不下雨
     if (raining) {
       rain.position.set(camera.position.x, 0, camera.position.z);
@@ -1077,6 +1125,11 @@ async function init(): Promise<void> {
         sun.castShadow = false;
         console.info('[NEON CITY] adaptive: shadows off, fps', fpsEma.toFixed(0));
       }
+      // Bloom 自动降级：帧率不足关、充足且夜晚开（强制开关优先）
+      if (bloomForced === null) {
+        if (bloomOn && fpsEma < 42) { setBloom(false); console.info('[NEON CITY] bloom auto off, fps', fpsEma.toFixed(0)); }
+        else if (!bloomOn && fpsEma > 55) setBloom(true);
+      }
     }
 
     // 输入向量（键盘 + 摇杆）
@@ -1185,14 +1238,14 @@ async function init(): Promise<void> {
 
     // 车辆距离裁剪（LOD）：远车不渲染，压三角面/Draw Calls
     for (const c of parked) {
-      if (c !== currentCar) c.group.visible = c.group.position.distanceTo(camera.position) < 65; // 停放车 LOD 收紧守预算
+      if (c !== currentCar) c.group.visible = c.group.position.distanceTo(camera.position) < 52; // 停放车 LOD 收紧守预算
     }
 
     // ---- NPC 行人（行为树） ----
     for (let npcIdx = 0; npcIdx < npcs.length; npcIdx++) {
       const npc = npcs[npcIdx];
       const distCam = npc.pos.distanceTo(camera.position);
-      npc.person.group.visible = distCam < 38; // LOD：远处 NPC 不渲染（48 人守性能）
+      npc.person.group.visible = distCam < 34; // LOD：远处 NPC 不渲染（48 人守性能）
       if (distCam > 130) continue; // 距离裁剪更新
       // 远处降频更新（行为树每 3 帧 tick 一次，dt 放大补偿），近处每帧
       let stepDt = dt;
@@ -1233,7 +1286,7 @@ async function init(): Promise<void> {
     for (const b of bubbles) {
       if (!b.npc) continue;
       if (elapsed > b.until) { b.npc = null; b.el.classList.add('hidden'); continue; }
-      const v = b.npc.pos.clone(); v.y += 2.15; v.project(camera);
+      const v = tmpV.copy(b.npc.pos); v.y += 2.15; v.project(camera);
       if (v.z > 1 || v.x < -1.05 || v.x > 1.05 || v.y < -1.05 || v.y > 1.05) { b.el.classList.add('hidden'); continue; }
       b.el.classList.remove('hidden');
       b.el.style.left = `${(v.x * 0.5 + 0.5) * window.innerWidth}px`;
@@ -1254,8 +1307,8 @@ async function init(): Promise<void> {
       if (Math.abs(t.axis === 'z' ? p.z : p.x) > WORLD_R + 12) {
         if (t.axis === 'z') p.z = -(WORLD_R + 12) * t.dir; else p.x = -(WORLD_R + 12) * t.dir;
       }
-      t.car.group.visible = p.distanceTo(camera.position) < 58; // 距离裁剪
-      t.car.detail.visible = p.distanceTo(camera.position) < 58;
+      t.car.group.visible = p.distanceTo(camera.position) < 50; // 距离裁剪
+      t.car.detail.visible = p.distanceTo(camera.position) < 50;
       spinWheels(t.car, dt);
     }
 
@@ -1336,6 +1389,8 @@ async function init(): Promise<void> {
     }
     camera.position.y = Math.max(camera.position.y, 0.8); // 不穿地
     camera.lookAt(target);
+    if (window.innerWidth < 760) camera.setViewOffset(window.innerWidth, window.innerHeight, -window.innerWidth * 0.06, 0, window.innerWidth, window.innerHeight);
+    else camera.clearViewOffset(); // 主体左移避开右侧跑/跳/上车按钮组
     stars.position.copy(camera.position);
 
     // HUD 低频刷新
@@ -1367,7 +1422,8 @@ async function init(): Promise<void> {
     const dt = Math.min(rawDt, 0.05);
     if (rawDt > 0) fpsEma = fpsEma * 0.95 + Math.min(120, 1 / rawDt) * 0.05;
     update(dt);
-    renderer.render(scene, camera);
+    renderer.info.reset();
+    if (bloomOn) composer.render(); else renderer.render(scene, camera);
     frameCount++;
 
     if (firstFrame) {
@@ -1419,6 +1475,8 @@ async function init(): Promise<void> {
     highlightPlayer: () => { playerAnim?.group.traverse((o) => { if (o instanceof THREE.Mesh) { const m = (Array.isArray(o.material) ? o.material[0] : o.material) as THREE.MeshStandardMaterial; m.emissive.set(0xff0000); m.emissiveIntensity = 2; } }); },
     setTime: (h: number) => { timeH = h; },
     setRain: (b: boolean) => { raining = b; weatherTimer = 9999; $('btn-rain').classList.toggle('on', b); },
+    setBloom: (b: boolean | null) => { bloomForced = b; if (b !== null) setBloom(b); return bloomOn; },
+    bloomState: () => ({ bloomOn, bloomForced }),
     setView: (yaw: number, pitch: number, dist: number) => { camYaw = yaw; camPitch = pitch; camDist = dist; lastDragAt = performance.now() / 1000; },
     // 无头软件渲染帧率极低时，用固定步长推进逻辑做确定性测试（不渲染）
     simulate: (seconds: number) => { const n = Math.round(seconds * 60); for (let i = 0; i < n; i++) update(1 / 60); },

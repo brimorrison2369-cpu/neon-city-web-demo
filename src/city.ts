@@ -1,7 +1,7 @@
 // NEON CITY 城市生成：道路网格 + InstancedMesh 楼宇/路灯/树/招牌，控制 Draw Calls。
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { facadeTextures, glowTexture, groundTexture, roadTexture, seededRng, sidewalkTexture, signTexture, storefrontTexture, zebraTexture, grassTexture, podiumTexture } from './textures';
+import { bannerTexture, darkInteriorTexture, facadeTextures, glowTexture, groundPbr, leafClusterTexture, podiumPbr, roadPbr, seededRng, shutterTexture, sidewalkPbr, signTexture, solidWallTexture, streakTexture, zebraPbr, grassTexture } from './textures';
 import { INTERIOR_DEFS } from './interiors';
 
 export const ROAD_LINES = [-300, -240, -180, -120, -60, 0, 60, 120, 180, 240, 300]; // 扩图：±180→±300
@@ -28,6 +28,11 @@ export interface City {
   streakMat: THREE.MeshBasicMaterial;
   roadMat: THREE.MeshStandardMaterial;
   groundMat: THREE.MeshStandardMaterial;
+  sidewalkMat: THREE.MeshStandardMaterial;
+  zebraMat: THREE.MeshStandardMaterial;
+  signGlowMat: THREE.MeshBasicMaterial;
+  neonTubeMat: THREE.MeshBasicMaterial;
+  setTrafficGlow: (nsState: number, ewState: number, opacity: number) => void;
   neonSpots: Array<{ pos: THREE.Vector3; color: number }>;
   stats: { buildings: number; lamps: number; trees: number; signs: number };
 }
@@ -69,6 +74,12 @@ function patchFacade(material: THREE.MeshStandardMaterial): void {
         #ifdef USE_BUMPMAP
           vBumpMapUv *= facadeRepeat;
         #endif
+        #ifdef USE_NORMALMAP
+          vNormalMapUv *= facadeRepeat;
+        #endif
+        #ifdef USE_ROUGHNESSMAP
+          vRoughnessMapUv *= facadeRepeat;
+        #endif
       #endif`,
     );
   };
@@ -82,16 +93,26 @@ export function buildCity(): City {
   const props: CircleCollider[] = [];
 
   // ---------- 地面 ----------
-  const groundTex = groundTexture(); groundTex.repeat.set(104, 104);
-  const groundMat = new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.92, metalness: 0.02 });
+  const groundSet = groundPbr();
+  for (const t of [groundSet.map, groundSet.normalMap, groundSet.roughnessMap]) t.repeat.set(104, 104);
+  const groundMat = new THREE.MeshStandardMaterial({
+    map: groundSet.map, normalMap: groundSet.normalMap, normalScale: new THREE.Vector2(0.7, 0.7),
+    roughnessMap: groundSet.roughnessMap, roughness: 1, metalness: 0.02, envMapIntensity: 0.35,
+  });
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(880, 880), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   group.add(ground);
 
   // ---------- 道路（InstancedMesh 长条，一次绘制全部 14 条） ----------
-  const roadTex = roadTexture(); roadTex.repeat.set(1, 41);
-  const roadMat = new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.62, metalness: 0.08, envMapIntensity: 0.7, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  const roadSet = roadPbr();
+  for (const t of [roadSet.map, roadSet.normalMap, roadSet.roughnessMap]) t.repeat.set(1, 41);
+  // roughness 由湿滑遮罩图驱动（干 0.78/水渍 0.12），标量随雨天整体再降
+  const roadMat = new THREE.MeshStandardMaterial({
+    map: roadSet.map, normalMap: roadSet.normalMap, normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: roadSet.roughnessMap, roughness: 1, metalness: 0.06, envMapIntensity: 0.85,
+    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+  });
   const roadMats: THREE.Matrix4[] = [];
   for (const x of ROAD_LINES) roadMats.push(mat4(x, 0.03, 0, 0, 1, 1, 1));
   for (const z of ROAD_LINES) roadMats.push(mat4(0, 0.015, z, Math.PI / 2, 1, 1, 1));
@@ -113,13 +134,24 @@ export function buildCity(): City {
     }
   }
   const zebraGeo = new THREE.PlaneGeometry(1.4, 3.2); zebraGeo.rotateX(-Math.PI / 2);
-  const zebras = instanced(zebraGeo, new THREE.MeshStandardMaterial({ map: zebraTexture(), roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), zebraMats);
+  const zebraSet = zebraPbr();
+  const zebraMat = new THREE.MeshStandardMaterial({
+    map: zebraSet.map, normalMap: zebraSet.normalMap, normalScale: new THREE.Vector2(0.6, 0.6),
+    roughnessMap: zebraSet.roughnessMap, roughness: 1, metalness: 0.02, envMapIntensity: 0.8,
+    transparent: true, alphaTest: 0.38, // 磨损剥落处露出沥青，不再整块发灰
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
+  const zebras = instanced(zebraGeo, zebraMat, zebraMats);
   zebras.castShadow = false;
   group.add(zebras);
 
   // ---------- 街区：人行道板 + 楼宇 ----------
-  const sideTex = sidewalkTexture(); sideTex.repeat.set(10, 10);
-  const sidewalkMat = new THREE.MeshStandardMaterial({ map: sideTex, roughness: 0.88 });
+  const sideSet = sidewalkPbr();
+  for (const t of [sideSet.map, sideSet.normalMap, sideSet.roughnessMap]) t.repeat.set(10, 10);
+  const sidewalkMat = new THREE.MeshStandardMaterial({
+    map: sideSet.map, normalMap: sideSet.normalMap, normalScale: new THREE.Vector2(0.9, 0.9),
+    roughnessMap: sideSet.roughnessMap, roughness: 1, metalness: 0.02, envMapIntensity: 0.5,
+  });
   const slabMats: THREE.Matrix4[] = [];
 
   const facadeDefs = [
@@ -130,8 +162,9 @@ export function buildCity(): City {
   const facadeMats = facadeDefs.map((d, i) => {
     const f = facadeTextures(d.base, d.trim, 1000 + i * 37, d.lit, d.style);
     const m = new THREE.MeshStandardMaterial({
-      map: f.map, emissiveMap: f.emissive, bumpMap: f.map, bumpScale: 0.6, emissive: 0xffd9a0, emissiveIntensity: 0.0,
-      roughness: 0.55, metalness: 0.12, envMapIntensity: 0.6,
+      map: f.map, emissiveMap: f.emissive, emissive: 0xffd9a0, emissiveIntensity: 0.0,
+      normalMap: f.normalMap, normalScale: new THREE.Vector2(0.9, 0.9),
+      roughnessMap: f.roughnessMap, roughness: 1, metalness: 0.1, envMapIntensity: 0.75,
     });
     patchFacade(m);
     return m;
@@ -145,6 +178,7 @@ export function buildCity(): City {
   const aoMats: THREE.Matrix4[] = [];
   const wallAcMats: THREE.Matrix4[] = [];
   const pipeMats: THREE.Matrix4[] = [];
+  const bannerSpots: Array<{ x: number; y: number; z: number; ry: number }> = [];
   let buildingCount = 0;
 
   const blockCenters = BLOCK_CENTERS;
@@ -223,6 +257,31 @@ export function buildCity(): City {
             }
           }
         }
+        // 竖向横幅招牌（中层楼破重复，少量随机）
+        if (p.h > 16 && rng() < 0.2) {
+          const side = Math.floor(rng() * 4);
+          const ry = [Math.PI, 0, -Math.PI / 2, Math.PI / 2][side];
+          const fx = Math.sin(ry), fz = Math.cos(ry);
+          const faceDist = (side < 2 ? p.d : p.w) / 2;
+          const off = (rng() - 0.5) * (side < 2 ? p.w : p.d) * 0.55;
+          bannerSpots.push({
+            x: p.x + fx * (faceDist + 0.3) + fz * off,
+            y: Math.min(p.h - 3.2, 11 + rng() * 8),
+            z: p.z + fz * (faceDist + 0.3) - fx * off, ry,
+          });
+        }
+        // 墙面空调外机补密（玻璃幕墙/砖楼都挂，破整面重复；新区也少量）
+        if (p.h > 14 && rng() < (outer ? 0.3 : 0.55)) {
+          const side = Math.floor(rng() * 4);
+          const ry = [Math.PI, 0, -Math.PI / 2, Math.PI / 2][side];
+          const fx = Math.sin(ry), fz = Math.cos(ry);
+          const faceDist = (side < 2 ? p.d : p.w) / 2;
+          for (let fy = 8; fy < p.h - 2; fy += 7.5) {
+            if (rng() < 0.45) continue;
+            const off = (rng() - 0.5) * (side < 2 ? p.w : p.d) * 0.7;
+            wallAcMats.push(mat4(p.x + fx * (faceDist + 0.24) + fz * off, fy, p.z + fz * (faceDist + 0.24) - fx * off, ry, 1, 1, 1));
+          }
+        }
         // 屋顶广告牌（高楼）
         if (p.h > 34 && rng() < 0.3) {
           const side = Math.floor(rng() * 4);
@@ -263,8 +322,11 @@ export function buildCity(): City {
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
     group.add(im);
   });
-  const podiumTex = podiumTexture();
-  const podiumMat = new THREE.MeshStandardMaterial({ map: podiumTex, bumpMap: podiumTex, bumpScale: 0.4, roughness: 0.7, metalness: 0.08, envMapIntensity: 0.5 });
+  const podiumSet = podiumPbr();
+  const podiumMat = new THREE.MeshStandardMaterial({
+    map: podiumSet.map, normalMap: podiumSet.normalMap, normalScale: new THREE.Vector2(0.8, 0.8),
+    roughnessMap: podiumSet.roughnessMap, roughness: 1, metalness: 0.08, envMapIntensity: 0.7,
+  });
   patchFacade(podiumMat);
   group.add(instanced(boxGeo, podiumMat, podiumMats, true));
   group.add(instanced(boxGeo, new THREE.MeshStandardMaterial({ color: 0x2e3238, roughness: 0.95 }), roofMats));
@@ -349,7 +411,7 @@ export function buildCity(): City {
           (outerTree ? trunkOuterMats : trunkMats).push(mat4(tx, 1.1 * s, tz, 0, s, s, s));
           props.push({ x: tx, z: tz, r: 0.34 * s });
           const crownMat4 = mat4(tx, (2.2 + 1.15) * s, tz, rng() * 3, s, s * (0.9 + rng() * 0.35), s);
-          const crownColor = new THREE.Color().setHSL(0.27 + rng() * 0.07, 0.32, 0.62 + rng() * 0.16);
+          const crownColor = new THREE.Color().setHSL(0.27 + rng() * 0.07, 0.3, 0.82 + rng() * 0.18);
           if (Math.max(Math.abs(bx), Math.abs(bz)) > 150) { crownOuterMats.push(crownMat4); crownOuterColors.push(crownColor); }
           else { crownMats.push(crownMat4); crownColors.push(crownColor); }
         }
@@ -373,35 +435,36 @@ export function buildCity(): City {
   group.add(instanced(trunkGeo, trunkMat, trunkMats));
   const trunkOuterGeo = new THREE.CylinderGeometry(0.1, 0.18, 2.3, 5); trunkOuterGeo.translate(0, 0.05, 0);
   group.add(instanced(trunkOuterGeo, trunkMat, trunkOuterMats)); // 新区树干无分叉 LOD
-  // 树冠：两团错位球体 + 顶点扰动，避免面片/棒棒糖感
-  const makeCrownGeo = (detail: number) => (() => {
-    const rngC = seededRng(31337);
+  // 树冠：多片交叉 Alpha 镂空叶片卡（cross-quad cluster）+ alphaTest 免排序，
+  // 阳光漏缝、边缘不规则；每棵 8 三角（原团块 40），性能与观感双赢。
+  const makeCrownGeo = () => {
     const parts: THREE.BufferGeometry[] = [];
-    const blobs: Array<[number, number, number, number]> = [[0, 0.25, 0, 1.45], [0.72, -0.32, 0.42, 0.98]]; // 两团 detail1 控制三角面
-    for (const [ox, oy, oz, r] of blobs) {
-      // detail=1 + 索引几何扰动后算法线：平滑法线告别黑色尖刺/伞状切面
-      const g = mergeVertices(new THREE.IcosahedronGeometry(r, detail)); // 焊接重复顶点后算法线=平滑
-      const pos = g.attributes.position as THREE.BufferAttribute;
-      const v = new THREE.Vector3();
-      const seen = new Map<string, number>();
-      for (let i = 0; i < pos.count; i++) {
-        v.fromBufferAttribute(pos, i);
-        const key = `${v.x.toFixed(3)},${v.y.toFixed(3)},${v.z.toFixed(3)}`;
-        if (!seen.has(key)) seen.set(key, 1 + (rngC() - 0.5) * 0.3);
-        const n = seen.get(key)!;
-        pos.setXYZ(i, v.x * n + ox, v.y * n * 0.88 + oy, v.z * n + oz);
-      }
-      g.computeVertexNormals();
+    const planes: Array<[number, number, number, number, number]> = [
+      // ry, y, w, h, tiltZ
+      [0, 0.35, 3.6, 2.9, 0.06], [Math.PI / 3, 0.3, 3.4, 2.8, -0.08],
+      [(2 * Math.PI) / 3, 0.42, 3.5, 2.7, 0.1], [Math.PI / 6, 1.15, 2.5, 2.0, -0.14],
+    ];
+    for (const [ry, y, w, h, tilt] of planes) {
+      const g = new THREE.PlaneGeometry(w, h);
+      g.applyMatrix4(new THREE.Matrix4().compose(
+        new THREE.Vector3(0, y, 0),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ry, tilt)),
+        new THREE.Vector3(1, 1, 1),
+      ));
       parts.push(g.index ? g.toNonIndexed() : g);
     }
     return mergeGeometries(parts)!;
-  })();
-  const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, flatShading: false, emissive: 0x3a5c22, emissiveIntensity: 1.15 }); // 微自发光模拟叶片透光，背光面不死黑
-  const crowns = instanced(makeCrownGeo(0), crownMat, crownMats, false); // 树冠 detail0+平滑法线+叶片贴图，省 18k tris 给行人
+  };
+  const crownMat = new THREE.MeshStandardMaterial({
+    map: leafClusterTexture(), alphaTest: 0.42, side: THREE.DoubleSide,
+    roughness: 0.95, metalness: 0, envMapIntensity: 0.25,
+    emissive: 0x2e4d1a, emissiveIntensity: 0.5, // 微透光，背光不死黑
+  });
+  const crowns = instanced(makeCrownGeo(), crownMat, crownMats, false);
   crownColors.forEach((c, i) => crowns.setColorAt(i, c));
   if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
   group.add(crowns);
-  const crownsOuter = instanced(makeCrownGeo(0), crownMat, crownOuterMats, false); // 新区树冠 LOD：40 三角/棵
+  const crownsOuter = instanced(makeCrownGeo(), crownMat, crownOuterMats, false);
   crownOuterColors.forEach((c, i) => crownsOuter.setColorAt(i, c));
   if (crownsOuter.instanceColor) crownsOuter.instanceColor.needsUpdate = true;
   group.add(crownsOuter);
@@ -426,6 +489,17 @@ export function buildCity(): City {
   for (const [sx, sz] of [[8.6, -8.6], [-8.6, -8.6], [-8.6, 8.6], [8.6, 8.6]] as Array<[number, number]>) {
     signSpots.push({ x: sx, y: 4.7, z: sz, ry: Math.atan2(-sx, -sz), s: 0.68 });
   }
+  // 街角霓虹图腾：主路口（±60/±120）各一根，斜对路口，补齐街角锚点
+  const totemPoles: Array<[number, number]> = [];
+  for (const ix of [-120, -60, 0, 60, 120]) for (const iz of [-120, -60, 0, 60, 120]) {
+    if (ix === 0 && iz === 0) continue; // 中央路口已有四根斜招牌
+    const cx = ((ix + iz) / 60) % 2 === 0 ? 9.7 : -9.7;
+    const cz = ((ix - iz) / 60) % 2 === 0 ? 9.7 : -9.7;
+    const sx = ix + cx, sz = iz + cz;
+    signSpots.push({ x: sx, y: 4.5, z: sz, ry: Math.atan2(-cx, -cz), s: 0.48 });
+    totemPoles.push([sx, sz]);
+    props.push({ x: sx, z: sz, r: 0.26 });
+  }
   signSpots.forEach((s, i) => {
     const k = i % signDefs.length;
     // 正反两面各一张面片：背面看文字不镜像；沿法线错开 0.04 防共面闪烁
@@ -441,7 +515,8 @@ export function buildCity(): City {
       neonSpots.push({ pos: new THREE.Vector3(s.x + fx * 2.5, 3.4, s.z + fz * 2.5), color: new THREE.Color(signDefs[k].color).getHex() });
     }
   });
-  const signPoleMats = [[8.6, -8.6], [-8.6, -8.6], [-8.6, 8.6], [8.6, 8.6]].map(([x, z]) => mat4(x, 2.0, z, 0, 1, 1.05, 1));
+  const signPoleMats = [...[[8.6, -8.6], [-8.6, -8.6], [-8.6, 8.6], [8.6, 8.6]] as Array<[number, number]>, ...totemPoles]
+    .map(([x, z]) => mat4(x, 2.0, z, 0, 1, 1.05, 1));
   for (const [x, z] of [[8.6, -8.6], [-8.6, -8.6], [-8.6, 8.6], [8.6, 8.6]]) props.push({ x, z, r: 0.26 });
   group.add(instanced(new THREE.CylinderGeometry(0.09, 0.12, 3.8, 8),
     new THREE.MeshStandardMaterial({ color: 0x2c313a, roughness: 0.45, metalness: 0.7 }), signPoleMats));
@@ -455,9 +530,22 @@ export function buildCity(): City {
     im.castShadow = false; im.receiveShadow = false;
     group.add(im);
   });
-  const streakGeo = new THREE.PlaneGeometry(5.6, 8.5); streakGeo.rotateX(-Math.PI / 2);
+  { // 竖向横幅（单贴图 + 实例色染色，1 draw）
+    const bTex = bannerTexture();
+    const bMat = new THREE.MeshStandardMaterial({
+      map: bTex, emissiveMap: bTex, emissive: 0xffffff, emissiveIntensity: 0.4, roughness: 0.6, side: THREE.DoubleSide,
+    });
+    signMats.push(bMat);
+    const banners = instanced(new THREE.PlaneGeometry(1.15, 4.6), bMat,
+      bannerSpots.map((b) => mat4(b.x, b.y, b.z, b.ry, 1, 1, 1)));
+    bannerSpots.forEach((_, i) => banners.setColorAt(i, new THREE.Color(signDefs[i % signDefs.length].color)));
+    if (banners.instanceColor) banners.instanceColor.needsUpdate = true;
+    banners.castShadow = false; banners.receiveShadow = false;
+    group.add(banners);
+  }
+  const streakGeo = new THREE.PlaneGeometry(5.4, 11); streakGeo.rotateX(-Math.PI / 2);
   const streakMat = new THREE.MeshBasicMaterial({
-    map: glowTexture(), transparent: true, opacity: 0.0, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+    map: streakTexture(), transparent: true, opacity: 0.0, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
   });
   const streaks = instanced(streakGeo, streakMat, streakMats);
   streakColors.forEach((c, i) => streaks.setColorAt(i, c));
@@ -465,30 +553,114 @@ export function buildCity(): City {
   streaks.castShadow = false; streaks.receiveShadow = false;
   group.add(streaks);
 
-  // 底层店面橱窗（招牌下方，暖光玻璃；路口招牌柱不带店面）
-  const shopTex = storefrontTexture();
+  // 招牌辉光片（模拟 Bloom：招牌后大号柔光，夜晚/雨天增强，零后处理）
+  const signGlowMat = new THREE.MeshBasicMaterial({
+    map: glowTexture(), transparent: true, opacity: 0.1, depthWrite: false,
+    blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  });
+  {
+    const haloMats: THREE.Matrix4[] = [], haloCols: THREE.Color[] = [];
+    const pos = new THREE.Vector3(), quat = new THREE.Quaternion(), scl = new THREE.Vector3();
+    signBuckets.forEach((bucket, k) => {
+      for (const m of bucket) {
+        m.decompose(pos, quat, scl);
+        const nx = m.elements[8], nz = m.elements[10]; // 面片法线（本地 +Z 旋转后）
+        dummy.position.set(pos.x - nx * 0.06, pos.y, pos.z - nz * 0.06);
+        dummy.quaternion.copy(quat);
+        dummy.scale.copy(scl);
+        dummy.updateMatrix();
+        haloMats.push(dummy.matrix.clone());
+        haloCols.push(new THREE.Color(signDefs[k].color));
+      }
+    });
+    dummy.rotation.set(0, 0, 0); dummy.quaternion.identity();
+    const halos = instanced(new THREE.PlaneGeometry(11, 3.9), signGlowMat, haloMats);
+    haloCols.forEach((c, i) => halos.setColorAt(i, c));
+    if (halos.instanceColor) halos.instanceColor.needsUpdate = true;
+    halos.castShadow = false; halos.receiveShadow = false; halos.renderOrder = 3;
+    group.add(halos);
+  }
+  // 图腾杆竖向霓虹灯管
+  const neonTubeMat = new THREE.MeshBasicMaterial({ color: 0x888888, toneMapped: false });
+  {
+    const tubeColors = [0x22d3ee, 0xe879f9, 0xfbbf24, 0x4ade80, 0xfb7185, 0x60a5fa];
+    const tubeMats = totemPoles.map(([x, z]) => mat4(x, 2.3, z, 0, 1, 1, 1));
+    const tubes = instanced(new THREE.BoxGeometry(0.07, 4.4, 0.07), neonTubeMat, tubeMats);
+    tubeMats.forEach((_, i) => tubes.setColorAt(i, new THREE.Color(tubeColors[i % tubeColors.length])));
+    if (tubes.instanceColor) tubes.instanceColor.needsUpdate = true;
+    tubes.castShadow = false; tubes.receiveShadow = false;
+    group.add(tubes);
+  }
+
+  // 底层店面模块化（去书架感）：A 卷帘门 / B 内凹深色橱窗 / C 实墙+凸出灯箱，三套交替
+  const shopSpots = signSpots.filter((sp) => sp.y < 10 && (Math.abs(Math.abs(sp.x) - 8.6) > 0.01 || Math.abs(Math.abs(sp.z) - 8.6) > 0.01));
+  const moduleMats: THREE.Matrix4[][] = [[], [], []];
+  const frameMats: THREE.Matrix4[] = [];   // 门面进深凹槽边框（凸出墙面）
+  const lightboxMats: THREE.Matrix4[] = []; // C 型凸出灯箱
+  const lightboxCols: THREE.Color[] = [];
+  shopSpots.forEach((sp, i) => {
+    const fx = Math.sin(sp.ry), fz = Math.cos(sp.ry);
+    const kind = i % 3;
+    // B 内凹更深（-0.34），A/C 贴墙（-0.1）：进深层次
+    const depth = kind === 1 ? -0.34 : -0.1;
+    moduleMats[kind].push(mat4(sp.x + fx * depth, 1.55, sp.z + fz * depth, sp.ry, 1, 1, 1));
+    frameMats.push(mat4(sp.x + fx * 0.02, 1.58, sp.z + fz * 0.02, sp.ry, 1, 1, 1));
+    if (kind === 2) { // 凸出灯箱：垂直墙面伸出，支架感
+      const tx = fz, tz = -fx; // 沿墙切线
+      lightboxMats.push(mat4(sp.x + fx * 0.55 + tx * 3.1, 2.5, sp.z + fz * 0.55 + tz * 3.1, sp.ry, 1, 1, 1));
+      lightboxCols.push(new THREE.Color(signDefs[i % signDefs.length].color));
+    }
+  });
+  const shopTexB = darkInteriorTexture(5151);
   const shopMat = new THREE.MeshStandardMaterial({
-    map: shopTex, emissiveMap: shopTex, emissive: 0xffffff, emissiveIntensity: 0.35, roughness: 0.25, metalness: 0.1, envMapIntensity: 0.9,
+    map: shopTexB, emissiveMap: shopTexB, emissive: 0xffffff, emissiveIntensity: 0.3,
+    roughness: 0.18, metalness: 0.12, envMapIntensity: 1.1, // 玻璃反射但室内深色不过曝
   });
   shopMatRef.current = shopMat;
-  const shopMats = signSpots
-    .filter((sp) => sp.y < 10 && (Math.abs(Math.abs(sp.x) - 8.6) > 0.01 || Math.abs(Math.abs(sp.z) - 8.6) > 0.01))
-    .map((sp) => {
-      const fx = Math.sin(sp.ry), fz = Math.cos(sp.ry);
-      return mat4(sp.x - fx * 0.06, 1.55, sp.z - fz * 0.06, sp.ry, 1, 1, 1);
-    });
-  const shops = instanced(new THREE.PlaneGeometry(7.6, 2.9), shopMat, shopMats);
-  shops.castShadow = false;
-  group.add(shops);
-  // 店面雨棚
-  const canopyMats = signSpots
-    .filter((sp) => sp.y < 10 && (Math.abs(Math.abs(sp.x) - 8.6) > 0.01 || Math.abs(Math.abs(sp.z) - 8.6) > 0.01))
-    .map((sp) => {
-      const fx = Math.sin(sp.ry), fz = Math.cos(sp.ry);
-      return mat4(sp.x + fx * 0.75, 3.18, sp.z + fz * 0.75, sp.ry, 1, 1, 1);
-    });
-  group.add(instanced(new THREE.BoxGeometry(8.2, 0.14, 1.7),
-    new THREE.MeshStandardMaterial({ color: 0x232830, roughness: 0.55, metalness: 0.5 }), canopyMats));
+  const moduleTex = [shutterTexture(6101), null, solidWallTexture(6103)] as const;
+  const moduleMaterials = [
+    new THREE.MeshStandardMaterial({ map: moduleTex[0], roughness: 0.52, metalness: 0.45, envMapIntensity: 0.7 }),
+    shopMat,
+    new THREE.MeshStandardMaterial({ map: moduleTex[2], roughness: 0.85, metalness: 0.04, envMapIntensity: 0.4 }),
+  ];
+  moduleMaterials.forEach((m, k) => {
+    const im = instanced(new THREE.PlaneGeometry(7.6, 2.9), m, moduleMats[k]);
+    im.castShadow = false;
+    group.add(im);
+  });
+  { // 进深边框：上下左右四条深色框合并几何
+    const parts: THREE.BufferGeometry[] = [];
+    const top = new THREE.BoxGeometry(7.9, 0.22, 0.42); top.translate(0, 1.56, 0); parts.push(top);
+    const bot = new THREE.BoxGeometry(7.9, 0.18, 0.42); bot.translate(0, -1.52, 0); parts.push(bot);
+    const l = new THREE.BoxGeometry(0.24, 3.2, 0.42); l.translate(-3.86, 0, 0); parts.push(l);
+    const r = new THREE.BoxGeometry(0.24, 3.2, 0.42); r.translate(3.86, 0, 0); parts.push(r);
+    const frames = instanced(mergeGeometries(parts.map((g) => g.toNonIndexed()))!,
+      new THREE.MeshStandardMaterial({ color: 0x1d2129, roughness: 0.5, metalness: 0.55 }), frameMats);
+    frames.castShadow = false;
+    group.add(frames);
+  }
+  { // 凸出灯箱（发光盒体，实例色）
+    const boxes = instanced(new THREE.BoxGeometry(0.22, 1.7, 0.95),
+      new THREE.MeshStandardMaterial({ color: 0x14161e, emissive: 0xffffff, emissiveIntensity: 0.55, roughness: 0.4 }), lightboxMats);
+    lightboxCols.forEach((c, i) => boxes.setColorAt(i, c));
+    if (boxes.instanceColor) boxes.instanceColor.needsUpdate = true;
+    boxes.castShadow = false;
+    group.add(boxes);
+    signMats.push(boxes.material as THREE.MeshStandardMaterial); // 夜里随招牌一起亮（强度已克制）
+  }
+  // 店面斜遮阳棚（替代平雨棚，深青/深蓝两色错开）
+  const canopyMats = shopSpots.map((sp) => {
+    const fx = Math.sin(sp.ry), fz = Math.cos(sp.ry);
+    return mat4(sp.x + fx * 0.8, 3.22, sp.z + fz * 0.8, sp.ry, 1, 1, 1);
+  });
+  const canopyGeo = new THREE.BoxGeometry(8.2, 0.12, 1.8);
+  canopyGeo.rotateX(0.4); // 本地斜面：外缘下垂
+  const canopies = instanced(canopyGeo,
+    new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.02, envMapIntensity: 0.35 }), canopyMats);
+  canopyMats.forEach((_, i) => canopies.setColorAt(i, new THREE.Color(i % 2 ? 0x274b4a : 0x2e3d4d)));
+  if (canopies.instanceColor) canopies.instanceColor.needsUpdate = true;
+  canopies.castShadow = false;
+  group.add(canopies);
 
   // ---------- 阳台 / 墙面空调 / 排水管（实例化） ----------
   const balconyGeo = (() => {
@@ -569,13 +741,46 @@ export function buildCity(): City {
     new THREE.MeshStandardMaterial({ color: 0x2f353e, roughness: 0.5, metalness: 0.7 }), tlPoleMats));
   group.add(instanced(new THREE.BoxGeometry(0.42, 1.15, 0.34),
     new THREE.MeshStandardMaterial({ color: 0x14171c, roughness: 0.6 }), tlHeadMats));
+  // 信号灯辉光：南北/东西各一个 Points（顶点色区分红黄绿，亮灯色亮、灭灯黑色在加色混合下不可见）
+  const trafficGlowUpdaters: Record<'ns' | 'ew', (state: number, opacity: number) => void> = { ns: () => {}, ew: () => {} };
   for (const grp of ['ns', 'ew'] as const) {
+    const posArr: number[] = [], colArr: number[] = [], stateOf: number[] = [];
     for (let i = 0; i < 3; i++) {
       const discs = instanced(new THREE.CircleGeometry(0.13, 12), trafficMats[grp][i], tlDiscMats[grp][i]);
       discs.castShadow = false; discs.receiveShadow = false;
       group.add(discs);
+      for (const m of tlDiscMats[grp][i]) {
+        posArr.push(m.elements[12], m.elements[13], m.elements[14]);
+        colArr.push(0, 0, 0);
+        stateOf.push(i);
+      }
     }
+    const gGeo = new THREE.BufferGeometry();
+    gGeo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+    gGeo.setAttribute('color', new THREE.Float32BufferAttribute(colArr, 3));
+    const gMat = new THREE.PointsMaterial({
+      map: glowTexture(), vertexColors: true, size: 1.9, sizeAttenuation: true,
+      transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    const pts = new THREE.Points(gGeo, gMat);
+    pts.frustumCulled = false;
+    group.add(pts);
+    const palette = [new THREE.Color(0xef4444), new THREE.Color(0xfacc15), new THREE.Color(0x22c55e)];
+    trafficGlowUpdaters[grp] = (state, opacity) => {
+      gMat.opacity = opacity;
+      const attr = gGeo.attributes.color as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      for (let i = 0; i < stateOf.length; i++) {
+        const c = stateOf[i] === state ? palette[state] : null;
+        arr[i * 3] = c ? c.r : 0; arr[i * 3 + 1] = c ? c.g : 0; arr[i * 3 + 2] = c ? c.b : 0;
+      }
+      attr.needsUpdate = true;
+    };
   }
+  const setTrafficGlow = (nsState: number, ewState: number, opacity: number) => {
+    trafficGlowUpdaters.ns(nsState, opacity);
+    trafficGlowUpdaters.ew(ewState, opacity);
+  };
 
   // ---------- 公交站 / 垃圾桶 / 护栏 ----------
   const busSpots: Array<[number, number, number]> = [
@@ -633,7 +838,7 @@ export function buildCity(): City {
     return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)))!;
   })();
   const railMats: THREE.Matrix4[] = [];
-  for (const ix of [-240, 0, 240]) for (const iz of [-240, 0, 240]) { // 护栏只主路口，省三角面
+  for (const ix of [-120, -60, 0, 60, 120]) for (const iz of [-120, -60, 0, 60, 120]) { // 护栏：主路口全覆盖（视觉锚点），守三角面不铺新区
     railMats.push(mat4(ix + 13.5, 0.18, iz + 9.7, 0, 1, 1, 1));
     railMats.push(mat4(ix - 13.5, 0.18, iz - 9.7, 0, 1, 1, 1));
     railMats.push(mat4(ix + 9.7, 0.18, iz - 13.5, Math.PI / 2, 1, 1, 1));
@@ -647,6 +852,54 @@ export function buildCity(): City {
   }
   group.add(instanced(railGeo,
     new THREE.MeshStandardMaterial({ color: 0x8b95a3, roughness: 0.4, metalness: 0.8 }), railMats));
+
+  // ---------- 路边杂物：交通锥 / 油桶 / 木箱（街角生活气息，实例化） ----------
+  {
+    const coneMats: THREE.Matrix4[] = [], coneCols: THREE.Color[] = [];
+    for (const side of [-1, 1]) for (let z = -78; z <= -12; z += 16.5) {
+      coneMats.push(mat4(side * 7.85, 0.32, z + (side > 0 ? 4 : 0), rng() * 3, 1, 1, 1));
+      coneCols.push(new THREE.Color(rng() < 0.75 ? 0xf97316 : 0xe2e8f0));
+      props.push({ x: side * 7.85, z: z + (side > 0 ? 4 : 0), r: 0.24 });
+    }
+    for (const ix of [-120, -60, 60, 120]) for (const iz of [-60, 0, 60]) {
+      coneMats.push(mat4(ix + 9.1, 0.32, iz - 9.1, rng() * 3, 1, 1, 1));
+      coneCols.push(new THREE.Color(0xf97316));
+      props.push({ x: ix + 9.1, z: iz - 9.1, r: 0.24 });
+    }
+    const coneGeo = mergeGeometries([
+      new THREE.ConeGeometry(0.21, 0.58, 9).translate(0, 0.05, 0).toNonIndexed(),
+      new THREE.BoxGeometry(0.44, 0.05, 0.44).translate(0, -0.27, 0).toNonIndexed(),
+    ])!;
+    const cones = instanced(coneGeo, new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.02, envMapIntensity: 0.6 }), coneMats);
+    coneCols.forEach((c, i) => cones.setColorAt(i, c));
+    if (cones.instanceColor) cones.instanceColor.needsUpdate = true;
+    cones.castShadow = false;
+    group.add(cones);
+
+    const barrelMats: THREE.Matrix4[] = [], barrelCols: THREE.Color[] = [];
+    for (const bx of blockCenters) for (const bz of blockCenters) {
+      if (rng() < 0.45) continue;
+      const x = bx + (rng() < 0.5 ? -20.9 : 20.9), z = bz + (rng() - 0.5) * 30;
+      barrelMats.push(mat4(x, 0.63, z, rng() * 3, 1, 1, 1));
+      barrelCols.push(new THREE.Color([0x2563eb, 0xdc2626, 0x475569, 0x0f766e][Math.floor(rng() * 4)]));
+      props.push({ x, z, r: 0.38 });
+    }
+    const barrels = instanced(new THREE.CylinderGeometry(0.31, 0.31, 0.92, 11),
+      new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.55, envMapIntensity: 0.8 }), barrelMats);
+    barrelCols.forEach((c, i) => barrels.setColorAt(i, c));
+    if (barrels.instanceColor) barrels.instanceColor.needsUpdate = true;
+    group.add(barrels);
+
+    const crateMats: THREE.Matrix4[] = [];
+    for (const side of [-1, 1]) for (const z of [-70, -58, -30, -14]) {
+      crateMats.push(mat4(side * 10.55, 0.51, z, rng() * 0.6, 1, 1, 1));
+      if (rng() < 0.6) crateMats.push(mat4(side * 10.55, 1.13, z + 0.08, rng() * 0.6, 0.82, 0.82, 0.82));
+      props.push({ x: side * 10.55, z, r: 0.48 });
+    }
+    const crates = instanced(new THREE.BoxGeometry(0.64, 0.62, 0.64),
+      new THREE.MeshStandardMaterial({ color: 0x8a6a48, roughness: 0.88, metalness: 0.02 }), crateMats);
+    group.add(crates);
+  }
 
   // ---------- 灌木 + 草坪 ----------
   const bushMats: THREE.Matrix4[] = [];
@@ -710,9 +963,9 @@ export function buildCity(): City {
     if (rng() < 0.5) puddleMats.push(mat4(line + off, 0.055, along, rng() * 3, sc, 1, sc * (0.55 + rng() * 0.5)));
     else puddleMats.push(mat4(along, 0.055, line + off, rng() * 3, sc, 1, sc * (0.55 + rng() * 0.5)));
   }
-  const puddleGeo = new THREE.CircleGeometry(1.6, 20); puddleGeo.rotateX(-Math.PI / 2);
+  const puddleGeo = new THREE.CircleGeometry(1.6, 12); puddleGeo.rotateX(-Math.PI / 2);
   const puddleMat = new THREE.MeshStandardMaterial({
-    color: 0x2c3e50, roughness: 0.04, metalness: 0.85, envMapIntensity: 2.2,
+    color: 0x41597a, roughness: 0.03, metalness: 0.85, envMapIntensity: 2.2,
     transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
   });
   const puddles = instanced(puddleGeo, puddleMat, puddleMats);
@@ -722,7 +975,8 @@ export function buildCity(): City {
 
   return {
     group, colliders, props, facadeMats, signMats, shopMat: shopMatRef.current!, lampHeadMat, lampGlowMat, streakMat,
-    roadMat, groundMat, neonSpots, trafficMats, puddleMat, crownMat,
+    roadMat, groundMat, sidewalkMat, zebraMat, signGlowMat, neonTubeMat, setTrafficGlow,
+    neonSpots, trafficMats, puddleMat, crownMat,
     stats: { buildings: buildingCount, lamps: poleMats.length, trees: trunkMats.length + trunkOuterMats.length, signs: signSpots.length },
   };
 }
